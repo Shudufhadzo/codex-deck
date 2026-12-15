@@ -1,0 +1,687 @@
+"""An adaptive terminal grid for parallel Codex conversations."""
+
+import asyncio
+import json
+import os
+import webbrowser
+from pathlib import Path
+
+from textual import events, on, work
+from textual.app import App
+from textual.binding import Binding
+from textual.containers import Container, Horizontal
+from textual.widgets import Button, Static, TextArea
+
+from .engine import Engine
+from .library import chat_rows, chatgpt_link, import_chats, read_file, write_file
+from .model import DEFAULT_EFFORT, compact, grid_shape, safe
+from .rpc import CodexError
+from .views import Ask, Choose, Composer, Details, ModelPicker, Panel, Sessions
+
+LAYOUTS = {
+    "grid": "Grid    ·  Grow with the team",
+    "lead": "Lead    ·  Three helpers on the right",
+    "columns": "Columns ·  Four side by side",
+    "focus": "Focus   ·  One pane at a time",
+}
+MODES = {
+    "auto": "Auto    ·  Pane 1 delegates when useful",
+    "solo": "Solo    ·  Independent conversations",
+    "live": "Live    ·  Follow active local sessions in free panes",
+}
+VIEWS = {
+    "compact": "Compact ·  Short commands and errors",
+    "full": "Full    ·  Commands and output",
+    "quiet": "Quiet   ·  Messages and team activity",
+}
+MENUS = {"layout": LAYOUTS, "mode": MODES, "commands": VIEWS}
+HELP = """Click a pane, choose it in Details, or press Alt+1 to Alt+9. Tab cycles all panes.
+F12 shows or hides Details. Counts are cumulative per conversation.
+Cached input and reasoning are subsets. A dash means no count is available.
+Enter sends. Alt+Enter adds a line. Paste multi-line prompts directly.
+F2 opens saved sessions. F3 sets the project for a new chat.
+F4 changes layout. F5 changes command detail. F6 changes how panes fill.
+F7 selects model and reasoning together. F8 stops a turn. F9 reconnects. F10 zooms.
+Ctrl+N clears the pane without deleting history. Ctrl+Q exits.
+
+In Auto, ask pane 1 to solve a task. A simple request stays in one pane.
+Use /team for three helpers or /team 5 followed by a task for five.
+Grid starts at 2×2 and expands when additional helpers are created.
+Type in a helper to send a follow-up via its lead. Use Solo for separate work.
+Use separate folders for concurrent edits to the same project.
+
+/latest opens recent local chats. /chats fills empty panes from saved ChatGPT copies.
+/more loads earlier turns. /open opens the original ChatGPT or cloud page.
+/fork followed by a request continues in a separate local chat.
+/import accepts a ChatGPT export ZIP or conversations JSON.
+/model gpt-6.3-astra high sets both for this pane. /effort changes reasoning.
+Use /cd with a folder, /name with a title, or /model for the combined picker.
+Click Follow in Codex Deck on an enabled ChatGPT tab to display its replies.
+The lead stays first. Active panes come next, followed by recent finishes.
+Use Page Up or the wheel to read back. New text returns that pane to the end.
+Thinking and typing show live activity. Summaries appear when Codex shares them."""
+BAR = [
+    ("sessions", "F2 Sessions"),
+    ("folder", "F3 Folder"),
+    ("layout", "F4 Layout"),
+    ("commands", "F5 Output"),
+    ("mode", "F6 Mode"),
+    ("model", "F7 Model"),
+    ("zoom", "F10 Zoom"),
+    ("details", "F12 Details"),
+]
+YES_NO = [(True, "Continue"), (False, "Cancel")]
+
+
+class Deck(App):
+    TITLE = "Codex Deck"
+    CSS_PATH = "style.tcss"
+    BINDINGS = [Binding(f"alt+{n + 1}", f"position({n})", priority=True) for n in range(9)] + [
+        Binding(k, f"menu('{act}')", priority=True)
+        for k, act in [
+            ("f1", "help"),
+            ("f2", "sessions"),
+            ("f3", "folder"),
+            ("f4", "layout"),
+            ("f5", "commands"),
+            ("f6", "mode"),
+            ("f7", "model"),
+            ("f8", "stop"),
+            ("f9", "reconnect"),
+            ("f10", "zoom"),
+            ("f12", "details"),
+            ("ctrl+n", "new"),
+            ("ctrl+q", "quit"),
+            ("pageup", "back"),
+            ("pagedown", "forward"),
+            ("tab", "next"),
+            ("shift+tab", "previous"),
+        ]
+    ]
+
+    def __init__(
+        self,
+        cwd,
+        *,
+        layout=None,
+        commands=None,
+        mode="auto",
+        model="",
+        read_only=False,
+        latest=False,
+        sessions=(),
+        chats=False,
+        offline=False,
+        effort=DEFAULT_EFFORT,
+    ):
+        super().__init__()
+        self.engine = Engine(cwd, self.notice, self.ask_server, model, read_only, effort)
+        self.engine.board.mode = mode
+        prefs = read_file("prefs.json", {})
+        self.arrangement = layout or prefs.get("layout", "grid")
+        self.output_mode = commands or prefs.get("commands", "compact")
+        if self.arrangement not in LAYOUTS:
+            self.arrangement = "grid"
+        if self.output_mode not in VIEWS:
+            self.output_mode = "compact"
+        self.startup = sessions, latest, chats
+        self.offline = offline
+        self.engine.board.ensure_capacity(len(sessions))
+        self.panels = [Panel(p.slot) for p in self.engine.board.panes]
+        self.show_details = prefs.get("details", True)
+        self.details = Details()
+        self.order = tuple(range(len(self.panels)))
+        self.grid = Container(*self.panels, id="grid")
+        self.brand = Static("CODEX DECK", id="brand")
+        self.bottom = Static("", id="bottom", markup=False)
+        self.selected = 0
+        self.zoomed = False
+        self.dialog_lock = asyncio.Lock()
+        self.sending = set()
+        self.banner = ""
+
+    def compose(self):
+        with Horizontal(id="top"):
+            yield self.brand
+            for i, (action, label) in enumerate(BAR):
+                yield Button(label, id="bar-" + action, classes="wide" if i in (1, 5, 6, 7) else "")
+        with Horizontal(id="workspace"):
+            yield self.grid
+            yield self.details
+        yield self.bottom
+
+    def on_mount(self):
+        self.root_screen = self.screen
+        self.arrange()
+        self.action_pane(0)
+        self.paint()
+        self.set_interval(0.12, self.paint)
+        if not self.offline:
+            self.engine.schedule(self.begin())
+            self.set_interval(7, self.poll_board)
+            self.set_interval(3, self.poll_browser)
+
+    def poll_browser(self):
+        if not self.engine.checking_browser:
+            self.engine.schedule(self.engine.poll_browser())
+
+    async def begin(self):
+        await self.engine.connect()
+        sessions, latest, chats = self.startup
+        if self.engine.online:
+            for slot, session in enumerate(sessions):
+                try:
+                    row = (
+                        await self.engine.server.call(
+                            "thread/read", {"threadId": session, "includeTurns": False}
+                        )
+                    )["thread"]
+                    await self.engine.pick(slot, row, children=len(sessions) == 1)
+                except Exception as exc:
+                    self.notice(str(exc))
+            if latest or self.engine.board.mode == "live":
+                await self.engine.load_live(manual=latest)
+        if chats:
+            await self.fill_chats()
+
+    def poll_board(self):
+        if not self.engine.polling:
+            self.engine.schedule(self.engine.poll())
+
+    async def on_unmount(self):
+        await self.engine.close()
+
+    def notice(self, message):
+        if self.is_running:
+            self.notify(safe(compact(message, 300)), title="Codex Deck", markup=False, timeout=7)
+
+    def on_resize(self, event: events.Resize):
+        if hasattr(self, "root_screen"):
+            # Textual updates App.size after dispatching this resize event.
+            self.arrange(event.size)
+
+    def sync_panels(self):
+        count = len(self.engine.board.panes)
+        if len(self.panels) == count:
+            return
+        if count > len(self.panels):
+            added = [Panel(i) for i in range(len(self.panels), count)]
+            self.panels.extend(added)
+            self.grid.mount(*added)
+        else:
+            for panel in self.panels[count:]:
+                panel.remove()
+            del self.panels[count:]
+        refocus = self.selected >= count
+        if refocus:
+            self.selected = 0
+        self.arrange()
+        if refocus and len(self.screen_stack) == 1:
+            self.root_screen.set_focus(self.panels[0].editor, scroll_visible=False)
+
+    def arrange(self, size=None):
+        width, height = size or self.size
+        narrow = width < 116
+        self.root_screen.set_class(narrow, "narrow")
+        self.root_screen.set_class(height < 23, "tight")
+        self.details.display = self.show_details and width >= 72 and height >= 18
+        room = width - (24 if narrow else 33) * int(self.details.display)
+        single = self.zoomed or self.arrangement == "focus" or width < 70 or height < 17
+        shape = self.arrangement if len(self.panels) == 4 else "grid"
+        if shape == "lead" and height < 28:
+            shape = "grid"
+        columns, rows = grid_shape(len(self.panels))
+        if single:
+            columns, rows = 1, 1
+        elif shape == "lead":
+            columns, rows = 2, 3
+        elif shape == "columns":
+            columns, rows = 4, 1
+        self.grid.set_class(single, "single")
+        for name in ("columns", "lead"):
+            self.grid.set_class(not single and shape == name, name)
+        self.root_screen.set_class(height < 39 or height // rows < 16, "short")
+        self.root_screen.set_class((height - 2) // rows < 10 or room // columns < 26, "dense")
+        styles = self.grid.styles
+        styles.grid_size_columns = columns
+        styles.grid_size_rows = rows
+        col_unit = "1fr" if room - 1 >= columns * 13 else "16"
+        row_unit = "1fr" if height - 2 >= rows * 5 else "6"
+        styles.grid_columns = (
+            "3fr 2fr" if shape == "lead" and not single else " ".join([col_unit] * columns)
+        )
+        styles.grid_rows = " ".join([row_unit] * rows)
+        for i, panel in enumerate(self.panels):
+            panel.display = not single or self.selected == i
+            panel.set_class(i == self.selected, "selected")
+
+    def sync_order(self):
+        order = self.engine.board.display_order()
+        if order == self.order:
+            return
+        self.order = order
+        # Reorder the mounted widgets. Never swap session state or reconstruct editors.
+        positions = {slot: i for i, slot in enumerate(order)}
+        self.grid.sort_children(key=lambda panel: positions.get(panel.slot, len(order)))
+        if self.grid.max_scroll_y or self.grid.max_scroll_x:
+            self.grid.call_after_refresh(
+                self.grid.scroll_to_widget, self.panels[self.selected], animate=False
+            )
+
+    def paint(self):
+        self.sync_panels()
+        self.sync_order()
+        e = self.engine
+        brief = f"  CODEX DECK   /   {e.board.mode.upper()}   ·   {e.status}"
+        if e.read_only:
+            brief += "   ·   Read only"
+        if self.size.width < 151:
+            state = "●" if e.online else ("…" if e.status == "Connecting" else "F9")
+            brief = f"DECK  {e.board.mode.upper()} {state}" + (" RO" if e.read_only else "")
+        if self.banner != brief:
+            self.brand.update(brief)
+            self.banner = brief
+        for number, slot in enumerate(self.order, 1):
+            panel = self.panels[slot]
+            if panel.display:
+                panel.render_pane(
+                    e.board.panes[slot], self.output_mode, e.board.mode, e.default_model, number
+                )
+        if self.details.display:
+            self.details.refresh_usage(
+                e.board,
+                self.order,
+                self.selected,
+                e.default_model,
+                (self.grid.styles.grid_size_columns, self.grid.styles.grid_size_rows),
+            )
+        keys = f"Alt+1–{min(9, len(self.panels))}"
+        footer = f"{keys}  Pane    F12  Details    Ctrl+N  New    F8  Stop    F1  Help    Ctrl+Q  Quit    ·    {self.output_mode.title()} output"
+        if self.size.width < 114:
+            footer = f"{keys} Pane   F12 Details   Ctrl+N New   F8 Stop   F1 Help   Ctrl+Q Quit"
+        if getattr(self, "_last_footer", "") != footer:
+            self._last_footer = footer
+            self.bottom.update(footer)
+
+    def action_position(self, position):
+        if 0 <= position < len(self.order):
+            self.action_pane(self.order[position])
+
+    def action_pane(self, slot):
+        if len(self.screen_stack) > 1:
+            return
+        self.sync_panels()
+        if not 0 <= slot < len(self.panels):
+            return
+        self.selected = slot
+        self.arrange()
+        # Widget.focus defers until the next loop iteration. In a fast burst
+        # after Tab this can send the first characters to the old pane.
+        self.root_screen.set_focus(self.panels[slot].editor, scroll_visible=False)
+        if self.grid.max_scroll_x or self.grid.max_scroll_y:
+            self.grid.scroll_to_widget(self.panels[slot], animate=False)
+        self.paint()
+
+    def on_descendant_focus(self, event: events.DescendantFocus):
+        if (
+            isinstance(event.widget, Composer)
+            and self.focused is event.widget
+            and self.selected != event.widget.slot
+        ):
+            self.selected = event.widget.slot
+            self.arrange()
+
+    @on(TextArea.Changed)
+    def draft_changed(self, event):
+        if isinstance(event.text_area, Composer):
+            editor = event.text_area
+            if (
+                editor.slot < len(self.engine.board.panes)
+                and self.panels[editor.slot].editor is editor
+            ):
+                self.engine.board.panes[editor.slot].draft = editor.text
+
+    @on(Button.Pressed)
+    def bar_action(self, event):
+        if (event.button.id or "").startswith("bar-"):
+            self.action_menu(event.button.id[4:])
+
+    def check_action(self, action, parameters):
+        if action in ("menu", "position", "pane") and len(self.screen_stack) > 1:
+            return False
+        return True
+
+    def action_menu(self, action):
+        if action in ("next", "previous"):
+            position = self.order.index(self.selected)
+            self.action_position((position + (1 if action == "next" else -1)) % len(self.order))
+        elif action in ("forward", "back"):
+            view = self.panels[self.selected].viewport
+            (view.scroll_page_down if action == "forward" else view.scroll_page_up)(animate=False)
+        else:
+            self.menu(action, self.selected)
+
+    async def dialog(self, screen):
+        async with self.dialog_lock:
+            return await self.push_screen_wait(screen)
+
+    @work(exit_on_error=False)
+    async def menu(self, action, slot, arg=""):
+        try:
+            await self.perform_menu(action, slot, arg)
+        except Exception as exc:
+            self.notice(str(exc))
+        finally:
+            if self.is_running and self.selected == slot and len(self.screen_stack) == 1:
+                self.action_pane(slot)
+
+    async def fill_chats(self):
+        rows = await asyncio.to_thread(chat_rows)
+        if not rows:
+            self.notice("No ChatGPT copies yet. Use /import to add an export.")
+        for row in rows:
+            if any(p.reference == "ChatGPT/" + row["id"] for p in self.engine.board.panes):
+                continue
+            free = next((p for p in self.engine.board.panes if p.available), None)
+            if not free:
+                break
+            await self.engine.pick(free.slot, row)
+
+    def save_view(self):
+        write_file(
+            "prefs.json",
+            {
+                "layout": self.arrangement,
+                "commands": self.output_mode,
+                "details": self.show_details,
+            },
+        )
+
+    async def perform_menu(self, action, slot, arg=""):
+        e = self.engine
+        board = e.board
+        pane = board.panes[slot]
+        if action == "details":
+            self.show_details = not self.show_details
+            self.arrange()
+            self.save_view()
+        elif action in MENUS:
+            current = {
+                "layout": self.arrangement,
+                "commands": self.output_mode,
+                "mode": board.mode,
+            }[action]
+            options = MENUS[action]
+            choice = (
+                arg.lower()
+                if arg
+                else await self.dialog(
+                    Choose(action.title(), list(options.items()), list(options).index(current))
+                )
+            )
+            if not choice:
+                return
+            if choice not in options:
+                raise ValueError("Choose " + ", ".join(options))
+            if action == "mode":
+                board.mode = choice
+                if choice == "live":
+                    self.poll_board()
+            else:
+                if action == "layout":
+                    self.arrangement, self.zoomed = choice, False
+                    self.arrange()
+                else:
+                    self.output_mode = choice
+                self.save_view()
+        elif action == "zoom":
+            if self.arrangement == "focus":
+                self.arrangement = "grid"
+            else:
+                self.zoomed = not self.zoomed
+            self.arrange()
+        elif action == "help":
+            await self.dialog(
+                Ask("Codex Deck   /   Shortcuts and commands", HELP, choices=[(True, "Close")])
+            )
+        elif action == "sessions":
+            if pane.busy or pane.draft:
+                raise CodexError("Select an idle pane without a draft to open a saved chat.")
+            row = await self.dialog(Sessions(e))
+            if row and e.alive(pane):
+                await e.pick(slot, row)
+        elif action == "new":
+            if pane.busy:
+                raise CodexError("This pane is working. Use F8 to interrupt its turn first.")
+            if pane.draft and not await self.dialog(
+                Ask("New session", "Discard this unsent draft?", choices=YES_NO)
+            ):
+                return
+            if e.alive(pane):
+                if pane.reference:
+                    e.dismissed.add(pane.reference)
+                board.empty(slot)
+                self.sync_panels()
+        elif action in ("folder", "cd"):
+            if pane.thread or pane.reference or pane.pending:
+                raise CodexError("Start a fresh pane with Ctrl+N before changing project.")
+            path = arg or await self.dialog(
+                Ask("Project folder", "Choose the working folder for this pane.", pane.cwd)
+            )
+            if path and e.alive(pane) and not (pane.thread or pane.reference or pane.pending):
+                path = Path(os.path.expandvars(path.strip().strip('"'))).expanduser()
+                folder = (Path(pane.cwd) / path).resolve()
+                if not folder.is_dir():
+                    raise ValueError("Folder not found.")
+                pane.cwd = str(folder)
+                pane.change()
+        elif action in ("model", "effort"):
+            if pane.child or pane.reference:
+                raise CodexError("Select the lead or an independent chat first.")
+            if not e.specs:
+                raise CodexError("Connect first to load your models.")
+            current = pane.model or e.default_model
+            if not arg:
+                result = await self.dialog(
+                    ModelPicker(
+                        e.specs, current, pane.effort, self.order.index(slot), action == "effort"
+                    )
+                )
+                if not result or not e.alive(pane):
+                    return
+                model, level = result
+            elif action == "model":
+                model, _, level = arg.partition(" ")
+                if model not in e.specs:
+                    raise ValueError("Choose a model with F7.")
+                level = level.strip().lower() or e.specs[model].resolve(pane.effort)
+            else:
+                model, level = current, arg.lower()
+            if model not in e.specs or level not in e.specs[model].levels:
+                raise ValueError(
+                    "Unsupported model or reasoning level. Press F7 for available pairs."
+                )
+            pane.model, pane.effort = model, level
+            pane.change()
+        elif action == "more":
+            await e.more(pane)
+            self.paint()
+            self.panels[slot].viewport.scroll_home(animate=False)
+        elif action == "stop":
+            await e.stop(pane)
+        elif action == "reconnect":
+            await e.reconnect()
+        elif action == "latest":
+            await e.load_live(manual=True)
+        elif action == "chats":
+            await self.fill_chats()
+        elif action == "name" and arg:
+            pane.name = compact(arg, 80)
+            pane.change()
+        elif action == "open":
+            if not chatgpt_link(pane.link):
+                raise ValueError("This pane has no original ChatGPT or cloud link.")
+            if not await asyncio.to_thread(webbrowser.open, pane.link):
+                self.notice(pane.link)
+        elif action == "import":
+            path = arg or await self.dialog(
+                Ask(
+                    "Import ChatGPT history",
+                    "Path to your export ZIP or JSON. A local copy will be saved under CodexDeck in your user data.",
+                )
+            )
+            if path:
+                count = await asyncio.to_thread(import_chats, path.strip().strip('"'))
+                self.notice(f"Imported {count} chats. Choose F2 → ChatGPT or use /chats.")
+        elif action == "quit":
+            risk = any(p.turn or p.pending or p.draft for p in board.panes)
+            if not risk or await self.dialog(
+                Ask(
+                    "Exit Codex Deck?",
+                    "Quitting can interrupt local work and discard drafts. Saved sessions remain in F2.",
+                    choices=[(True, "Quit"), (False, "Stay")],
+                )
+            ):
+                self.exit()
+        else:
+            raise ValueError("Unknown command. Press F1 for help.")
+
+    @on(Composer.Submit)
+    def send_message(self, event):
+        slot, text = event.slot, event.value
+        if slot in self.sending:
+            return
+        pane = self.engine.board.panes[slot]
+        command, _, arg = text.strip().partition(" ")
+        if text.startswith("/") and command not in ("/team", "/fork"):
+            if command[1:].lower() not in set(MENUS) | {
+                "folder",
+                "zoom",
+                "details",
+                "help",
+                "sessions",
+                "new",
+                "cd",
+                "model",
+                "effort",
+                "more",
+                "stop",
+                "reconnect",
+                "latest",
+                "chats",
+                "name",
+                "open",
+                "import",
+                "quit",
+            }:
+                self.notice("Unknown command. Press F1 for help.")
+                return
+            self.panels[slot].editor.load_text("")
+            pane.draft = ""
+            self.menu(command[1:].lower(), slot, arg.strip())
+            return
+        self.sending.add(slot)
+        self.engine.schedule(self.dispatch(pane, text))
+
+    async def dispatch(self, pane, text):
+        slot, editor = pane.slot, self.panels[pane.slot].editor
+        try:
+            cmd, _, arg = text.strip().partition(" ")
+            if cmd == "/fork":
+                await self.engine.fork(pane, arg)
+            elif cmd == "/team":
+                if slot != 0 or not arg.strip():
+                    raise ValueError("Use /team followed by a task in pane 1.")
+                words = arg.split(maxsplit=1)
+                if words[0].isdecimal():
+                    if len(words) != 2:
+                        raise ValueError("Add a task after the number of helpers.")
+                    await self.engine.submit(pane, words[1], force=True, helpers=int(words[0]))
+                else:
+                    await self.engine.submit(pane, arg, force=True)
+            else:
+                await self.engine.submit(pane, text)
+            if editor.text == text:
+                editor.load_text("")
+                self.engine.board.panes[slot].draft = ""
+        except Exception as exc:
+            self.notice(str(exc))
+        finally:
+            self.sending.discard(slot)
+
+    @work(exit_on_error=False)
+    async def ask_server(self, msg):
+        method, data = msg["method"], msg.get("params") or {}
+        pane = self.engine.board.find(data.get("threadId"))
+        title = (
+            f"Codex {self.order.index(pane.slot) + 1}"
+            if pane and pane.slot in self.order
+            else "Codex"
+        )
+        result = None
+        try:
+            if method in (
+                "item/commandExecution/requestApproval",
+                "item/fileChange/requestApproval",
+            ):
+                decisions = data.get("availableDecisions") or ["accept", "decline"]
+                result = {"decision": "decline" if "decline" in decisions else "cancel"}
+                if pane and "accept" in decisions:
+                    details = json.dumps(data, indent=2, ensure_ascii=False)
+                    allow = await self.dialog(
+                        Ask(
+                            title + " · Approve once?",
+                            safe(details),
+                            choices=[(True, "Allow once"), (False, "Decline")],
+                        )
+                    )
+                    if allow:
+                        result["decision"] = "accept"
+            elif method == "item/permissions/requestApproval":
+                grants = data.get("permissions", {})
+                result = {"permissions": {}, "scope": "turn"}
+                if pane and await self.dialog(
+                    Ask(
+                        title + " · Extra permissions for this turn?",
+                        safe(json.dumps(data, indent=2, ensure_ascii=False)),
+                        choices=[(True, "Allow once"), (False, "Decline")],
+                    )
+                ):
+                    result["permissions"] = grants
+            elif method == "item/tool/requestUserInput":
+                answers = {}
+                result = {"answers": answers}
+                for q in data.get("questions", []) if pane else []:
+                    options = [
+                        (op["label"], op["label"] + " · " + op["description"])
+                        for op in q.get("options") or []
+                    ]
+                    if options and q.get("isOther"):
+                        options.append((None, "Other…"))
+                    reply = (
+                        await self.dialog(Choose(title + " · " + safe(q["question"]), options))
+                        if options
+                        else None
+                    )
+                    if not options or (reply is None and q.get("isOther")):
+                        reply = await self.dialog(
+                            Ask(title, safe(q["question"]), password=q.get("isSecret", False))
+                        )
+                    answers[q["id"]] = {"answers": [reply] if reply else []}
+            elif method == "mcpServer/elicitation/request":
+                result = {"action": "decline", "content": None, "_meta": None}
+            elif method == "item/tool/call":
+                result = {
+                    "success": False,
+                    "contentItems": [
+                        {"type": "inputText", "text": "Client tool unavailable in Codex Deck."}
+                    ],
+                }
+        except Exception as exc:
+            self.notice(str(exc))
+        payload = (
+            {"result": result}
+            if result is not None
+            else {"error": {"code": -32601, "message": "Unsupported client request"}}
+        )
+        await self.engine.server.send({"id": msg["id"], **payload})

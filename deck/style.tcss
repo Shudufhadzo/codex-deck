@@ -1,0 +1,201 @@
+Screen {
+    background: #060713;
+    color: #edf1ff;
+}
+#top {
+    height: 3;
+    padding: 0 1;
+    background: #10132c;
+    align-vertical: middle;
+}
+#brand {
+    width: 1fr;
+    height: 1;
+    color: #b8ff52;
+    text-style: bold;
+}
+#top Button, .tabs Button {
+    height: 1;
+    min-width: 7;
+    width: auto;
+    border: none;
+    background: #182145;
+    padding: 0 1;
+    margin-left: 1;
+    color: #81eeff;
+    text-style: none;
+}
+#top #bar-model, #top #bar-details { color: #ff91ea; }
+#top #bar-mode, #top #bar-layout { color: #c5a4ff; }
+#top Button:hover, .tabs Button:hover, .tabs Button.-primary, #top Button:focus {
+    background: #403267;
+    color: #f3ff8e;
+}
+#workspace {
+    height: 1fr;
+}
+#details {
+    width: 32;
+    height: 1fr;
+    padding: 0 1;
+    margin-right: 1;
+    background: #10132b;
+    border: round #905afa;
+}
+Screen.narrow #details { width: 23; padding: 0; }
+#usage-summary {
+    height: 4;
+    padding-top: 1;
+    background: #10132b;
+}
+#usage-list, #usage-list:focus {
+    height: 1fr;
+    padding: 0;
+    border: none;
+    background: #10132b;
+    scrollbar-size: 1 1;
+    scrollbar-color: #9972ef;
+    scrollbar-background: #10132b;
+}
+#usage-list > .option-list--option-highlighted { background: #193646; color: #efffff; }
+#usage-list > .option-list--option-hover { background: #282050; }
+#usage-breakdown {
+    height: 11;
+    border-top: solid #905afa;
+    background: #10132b;
+}
+#grid {
+    width: 1fr;
+    overflow: auto auto;
+    scrollbar-size: 1 1;
+    layout: grid;
+    grid-size: 2 2;
+    grid-columns: 1fr 1fr;
+    grid-rows: 1fr 1fr;
+    grid-gutter: 0 1;
+    padding: 0 1;
+    height: 1fr;
+}
+#grid.lead {
+    grid-size: 2 3;
+    grid-columns: 3fr 2fr;
+    grid-rows: 1fr 1fr 1fr;
+}
+#grid.lead #panel-0 { row-span: 3; }
+#grid.columns {
+    grid-size: 4 1;
+    grid-columns: 1fr 1fr 1fr 1fr;
+    grid-rows: 1fr;
+}
+#grid.single {
+    grid-size: 1 1;
+    grid-columns: 1fr;
+    grid-rows: 1fr;
+}
+.panel {
+    height: 1fr;
+    width: 1fr;
+    background: #0b0f22;
+    border: round #3e4377;
+    padding: 0 1;
+}
+.panel.busy { border: round #7060bd; }
+.panel.selected {
+    border: round #b8ff52;
+    background: #10182d;
+}
+.heading {
+    height: 1;
+    margin-bottom: 1;
+}
+.viewport {
+    height: 1fr;
+    scrollbar-size: 1 1;
+    scrollbar-color: #6e61c2;
+    scrollbar-background: #0b0f22;
+}
+.panel.selected .viewport { scrollbar-color: #32ffcb; }
+.feed { height: auto; min-height: 100%; content-align: left bottom; padding: 0 1; }
+.meta { height: 1; margin: 1 0 0 0; }
+Composer {
+    height: 3;
+    padding: 0 1;
+    background: #161b37;
+    border: none;
+    border-left: thick #656ba5;
+    scrollbar-size: 1 1;
+}
+Composer:focus {
+    background: #142940;
+    border: none;
+    border-left: thick #b8ff52;
+}
+Composer > .text-area--cursor { color: #080c1f; background: #34ffc2; }
+#bottom {
+    height: 1;
+    padding: 0 2;
+    background: #121631;
+    color: #a7c7ff;
+}
+Screen.short .heading { margin-bottom: 0; }
+Screen.short .meta { margin: 0; }
+Screen.short Composer { height: 2; }
+Screen.short #top { height: 1; }
+Screen.short #usage-summary { padding-top: 0; height: 3; }
+Screen.narrow .wide { display: none; }
+Screen.dense .heading { margin-bottom: 0; }
+Screen.dense .meta { display: none; }
+Screen.dense Composer { height: 1; }
+Screen.dense .panel { padding: 0; }
+Screen.dense .feed { padding: 0; }
+Screen.tight #usage-breakdown { height: 10; }
+Screen.tight #details { border: none; padding: 0 1; }
+Dialog { align: center middle; background: #040516 70%; }
+.dialog {
+    background: #10132b;
+    border: round #a26cff;
+    padding: 1 2;
+    width: 86%;
+    max-width: 116;
+    max-height: 90%;
+    height: auto;
+}
+.dialog-title { text-style: bold; color: #32ffcb; height: 1; margin-bottom: 1; }
+.dialog Input, .dialog Input:focus { border: tall #454578; padding: 0 1; background: #090d21; }
+.dialog Input:focus { border: tall #b8ff52; }
+.dialog OptionList, .dialog OptionList:focus {
+    border: none;
+    background: #0c0e24;
+    scrollbar-size: 1 1;
+    padding: 0 1;
+}
+.dialog OptionList > .option-list--option-highlighted { background: #213b4a; color: #baff70; }
+.choice { max-width: 70; }
+#choices { height: auto; max-height: 17; }
+.library { height: 85%; }
+#sessions { height: 1fr; }
+.tabs { height: 2; }
+.tabs Button { margin-left: 0; margin-right: 1; }
+#result-info { height: 1; color: #b6c5ee; margin: 0 0 1 0; }
+.hints { height: 1; color: #acbee6; margin-top: 1; }
+.buttons { height: 3; align-horizontal: right; margin-top: 1; }
+.buttons Button { margin-left: 1; }
+.notice-body { height: auto; max-height: 18; }
+.ask { max-width: 90; }
+.model-picker { width: 94%; max-width: 82; height: 23; max-height: 96%; }
+#pair-lists { height: 1fr; }
+#model-column { width: 3fr; margin-right: 2; }
+#level-column { width: 2fr; }
+.pair-label { height: 1; text-style: bold; color: #81eeff; }
+.model-picker OptionList { height: 1fr; }
+.model-picker OptionList > .option-list--option-highlighted {
+    background: #2d2554; color: #dde3ff;
+}
+.model-picker OptionList:focus > .option-list--option-highlighted {
+    background: #303364; color: #91ffef; text-style: bold;
+}
+#pair-description { height: 2; margin-top: 1; }
+#pair-actions { height: 3; align-vertical: middle; }
+#pair-hint { width: 1fr; height: 1; color: #acbee6; }
+#pair-actions Button { width: 12; min-width: 8; margin-left: 1; }
+#pair-apply { background: #145743; color: #baff70; }

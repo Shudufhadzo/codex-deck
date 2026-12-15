@@ -1,0 +1,304 @@
+"""Pack, inspect, install and remove a release without touching the global prefix."""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+META = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+NAME, VERSION = META["name"], META["version"]
+BASENAME = NAME + "-" + VERSION
+VENDOR_DIGEST = "8aef23698be03fe05b6ae8acdd61544ec6094a639dd9c87cc10df805647ad74e"
+WINDOWS = sys.platform == "win32"
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def require(ok, why):
+    if not ok:
+        raise RuntimeError(why)
+
+
+def run(argv, *, env, cwd=ROOT, expected=0):
+    result = subprocess.run(
+        argv,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=270,
+    )
+    text = result.stdout.decode("utf-8-sig", "replace")
+    if result.returncode != expected:
+        problem = result.stderr.decode("utf-8", "replace")[-1500:] or text[-400:]
+        raise RuntimeError(f"{Path(argv[0]).name} returned {result.returncode}. {problem}")
+    return text
+
+
+def inspect_package(archive):
+    # A release only contains the program, guides and verified vendor files.
+    expected = {
+        "README.md",
+        "LICENSE",
+        "package.json",
+        "QUICKSTART.md",
+        "THIRD-PARTY-NOTICES.md",
+        "launch.py",
+        "follow.py",
+        "browser/manifest.json",
+        "browser/worker.js",
+        "bin/codex-deck.cjs",
+        "bin/runtime.cjs",
+        "bin/runtimes.json",
+        "deck/style.tcss",
+    }
+    expected.update(
+        "deck/" + name + ".py"
+        for name in ("__init__", "app", "engine", "library", "model", "rpc", "usage", "views")
+    )
+    hashes = {}
+    with tarfile.open(archive, "r:gz") as tar:
+        for member in tar:
+            require(member.isfile() and member.name.startswith("package/"), "Invalid npm member")
+            name = member.name[len("package/") :]
+            require(
+                name not in hashes and (name in expected or name.startswith("vendor/")),
+                "Unexpected npm entry " + name,
+            )
+            source = ROOT / name
+            require(
+                source.resolve().is_relative_to(ROOT)
+                and source.is_file()
+                and not source.is_symlink(),
+                "Invalid source file " + name,
+            )
+            data = tar.extractfile(member).read()
+            require(data == source.read_bytes(), "Content mismatch for " + name)
+            hashes[name] = digest(data)
+    require(
+        expected.issubset(hashes), "Missing package entries " + str(expected.difference(hashes))
+    )
+    vendor = "".join(
+        f"{name} {hashes[name]}\n" for name in sorted(hashes) if name.startswith("vendor/")
+    )
+    require(
+        digest(vendor.encode()) == VENDOR_DIGEST,
+        "Vendor files differ from the reviewed distribution",
+    )
+    require(
+        not set(META.get("scripts", {})) & {"preinstall", "install", "postinstall", "prepare"},
+        "Do not run install lifecycle scripts",
+    )
+    print(
+        f"Inspected {len(hashes)} files, including {vendor.count(chr(10))} verified dependency files.",
+        flush=True,
+    )
+    return hashes
+
+
+def check_installed(prefix, cwd, env, hashes, *, live=False):
+    shim = prefix / "codex-deck.cmd" if WINDOWS else prefix / "bin/codex-deck"
+    package = (prefix if WINDOWS else prefix / "lib") / "node_modules" / NAME
+    require(shim.is_file() and os.access(shim, os.X_OK), "Missing executable npm launcher")
+    require(
+        all(
+            (package / name).is_file() and digest((package / name).read_bytes()) == sha
+            for name, sha in hashes.items()
+        ),
+        "Installed package differs from the tarball",
+    )
+
+    def launch(*args, expected=0, settings=env):
+        if WINDOWS:
+            # Exercise npm's actual .cmd shim through PowerShell. Arguments are
+            # passed as data, including spaces and ampersands in the fixture.
+            executable = (
+                Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            )
+            code = (
+                "$arguments=@(ConvertFrom-Json -InputObject $env:DECK_VERIFY_ARGS); "
+                "& $env:DECK_VERIFY_COMMAND @arguments; exit $LASTEXITCODE"
+            )
+            command = [executable, "-NoProfile", "-NonInteractive", "-Command", code]
+            settings = dict(
+                settings, DECK_VERIFY_COMMAND=str(shim), DECK_VERIFY_ARGS=json.dumps(args)
+            )
+        else:
+            command = [shim, *args]
+        return run(command, cwd=cwd, env=settings, expected=expected)
+
+    require(launch("--version").strip() == "Codex Deck " + VERSION, "Incorrect launcher version")
+    python = launch("--setup").strip()
+    require("Codex Deck " + VERSION + " is ready with Python" in python, "Missing Python runtime")
+    print(python.splitlines()[0], flush=True)
+    # All remaining local runs must work without a download.
+    env["CODEX_DECK_NO_DOWNLOAD"] = "1"
+    require("--disconnect-browser" in launch("--help"), "Incomplete help text")
+    folder = cwd / "work & notes"
+    folder.mkdir()
+    require("is ready" in launch(folder.name, "--setup"), "CWD or argument forwarding failed")
+    launch("not a real project", "--setup", expected=2)
+    sample = cwd / "demo export.json"
+    sample.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "sample",
+                    "title": "Example",
+                    "messages": [{"role": "assistant", "text": "Synthetic test only"}],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    require("Imported conversations 1" in launch("--import-chatgpt", sample.name), "Import failed")
+    home = (
+        Path(env["LOCALAPPDATA"])
+        if WINDOWS
+        else Path(env["HOME"])
+        / ("Library/Application Support" if sys.platform == "darwin" else ".local/share")
+    )
+    saved = home / "CodexDeck/data/chats.json"
+    require(
+        json.loads(saved.read_text(encoding="utf-8"))[0]["id"] == "sample", "Unexpected data path"
+    )
+    require(
+        not list(package.rglob("*.pyc")) and not list(package.rglob("host.json")),
+        "Install was modified",
+    )
+    if live:
+        # Explicit, local developer check only. No turns and no account data in the archive.
+        settings = dict(os.environ, CODEX_DECK_NO_DOWNLOAD="1")
+        result = launch("--check", settings=settings)
+        require("Connected. Available models" in result, "Codex catalog unavailable")
+        print(
+            next(line for line in result.splitlines() if line.startswith("Connected.")), flush=True
+        )
+    print(
+        "Verified shim, version, help, project path, error code and isolated user storage.",
+        flush=True,
+    )
+    return shim, package, saved
+
+
+def release(archive):
+    output = ROOT / "outputs"
+    output.mkdir(exist_ok=True)
+    sha = digest(archive.read_bytes())
+    checksum = archive.name + ".sha256"
+    check_text = f"{sha}  {archive.name}\n"
+    with tempfile.TemporaryDirectory(dir=output, prefix=".pack-") as stage:
+        folder = Path(stage)
+        shutil.copyfile(archive, folder / archive.name)
+        (folder / checksum).write_text(check_text, encoding="ascii", newline="\n")
+        bundle = folder / ("Codex-Deck-" + VERSION + "-Windows-macOS.zip")
+        with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.write(folder / archive.name, archive.name, compress_type=zipfile.ZIP_STORED)
+            z.write(folder / checksum, checksum)
+            z.write(ROOT / "QUICKSTART.md", "QUICKSTART.md")
+        with zipfile.ZipFile(bundle) as z:
+            require(z.testzip() is None and digest(z.read(archive.name)) == sha, "Bad release ZIP")
+        for item in (folder / archive.name, folder / checksum, bundle):
+            os.replace(item, output / item.name)
+    print("Release", archive.name, "SHA256", sha)
+    print("Share", output / bundle.name)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("node")
+    parser.add_argument("npm")
+    parser.add_argument("--release", action="store_true")
+    parser.add_argument("--managed", action="store_true")
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument(
+        "--posix-probe",
+        action="store_true",
+        help="test npm Unix symlinks on a Linux host with local Python",
+    )
+    parser.add_argument(
+        "--archive", type=Path, help="verify a prebuilt npm archive from this source"
+    )
+    args = parser.parse_args()
+    if args.posix_probe:
+        require(
+            sys.platform == "linux" and not (args.managed or args.release or args.check),
+            "POSIX probe is a local Linux-only simulation",
+        )
+    else:
+        require(
+            sys.platform in {"win32", "darwin"}, "Use Windows or macOS for a native release check"
+        )
+    require(
+        not (args.managed and args.check),
+        "Run the isolated managed test separately from a live check",
+    )
+    with tempfile.TemporaryDirectory(prefix="Codex Deck package ") as temp:
+        base = Path(temp).resolve()
+        prefix = base / "npm prefix"
+        work = base / "test project"
+        work.mkdir()
+        npm_env = dict(
+            os.environ,
+            npm_config_cache=str(base / "npm-cache"),
+            npm_config_audit="false",
+            npm_config_fund="false",
+            npm_config_update_notifier="false",
+        )
+
+        def npm(*params):
+            return run([args.node, args.npm, *params, "--ignore-scripts", "--offline"], env=npm_env)
+
+        if args.archive:
+            archive = args.archive.resolve(strict=True)
+        else:
+            npm("pack", "--pack-destination", str(base), "--silent")
+            archive = base / (BASENAME + ".tgz")
+        require(archive.name == BASENAME + ".tgz", "Wrong package version")
+        hashes = inspect_package(archive)
+        # npm 10 rejects Linux clients for a Windows/macOS package even with
+        # --os=darwin. Relax only that simulated install in a new, empty prefix.
+        # Native verification and release builds always enforce normal checks.
+        require(not prefix.exists() and prefix.parent == base, "Expected a fresh npm prefix")
+        platform = ["--force"] if args.posix_probe else []
+        npm("install", "--global", "--prefix", str(prefix), str(archive), *platform)
+        require(prefix.resolve().is_relative_to(base), "Unexpected npm prefix")
+        env = dict(
+            os.environ, USERPROFILE=str(base), HOME=str(base), CODEX_HOME=str(base / ".codex")
+        )
+        if WINDOWS:
+            env.update(LOCALAPPDATA=str(base / "Local AppData"), APPDATA=str(base / "Roaming"))
+        else:
+            env.pop("LOCALAPPDATA", None)
+        if args.managed:
+            env["CODEX_DECK_PYTHON"] = "managed"
+            env.pop("CODEX_DECK_NO_DOWNLOAD", None)
+        else:
+            env["CODEX_DECK_NO_DOWNLOAD"] = "1"
+        shim, package, saved = check_installed(prefix, work, env, hashes, live=args.check)
+        npm("uninstall", "--global", "--prefix", str(prefix), NAME, *platform)
+        require(
+            not shim.exists()
+            and not shim.is_symlink()
+            and not package.exists()
+            and saved.is_file(),
+            "Uninstall did not remove just the package",
+        )
+        print("Temporary npm installation removed. Synthetic user data preserved.", flush=True)
+        if args.release:
+            release(archive)
+
+
+if __name__ == "__main__":
+    main()

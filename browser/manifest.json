@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Follow in Codex Deck",
+  "version": "1.0.0",
+  "description": "Click on a ChatGPT conversation to follow its displayed messages locally in Codex Deck. Click again to stop.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "action": {
+    "default_title": "Follow this ChatGPT conversation in Codex Deck"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqhwQwGctJv6c20TDkFuxxu7C8kNQ+uen4yaKo6vKO9CQoywPLmfvrZA00EksB5neNFeUz8koS6QFBM6tT4Ud1zMC/CRRp88ig/zn9YJQj6dJqwJZ8e4xqXCNoDFv5FtPF9ITwjxwhNHDz7JyaZc6A5utB1fFU1GRqoLkcftofhpcF/mX7R/0CEa/ulqczI/OtBvHm3Kp0yngOV7nI2rlvg6ozX6Xb/MZH70UInshillTyhV6Qc+Y36rEqLpr6QhL3jMHjtBiKxFmjQwzwdaQRnMb4aZduD6JfRAiR3SYqdAEJm4Yc0oQlu+0sYCm4TrbjWFH4/d9eqVZ01wWFUhU0wIDAQAB"
+}

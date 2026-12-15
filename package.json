@@ -1,0 +1,81 @@
+{
+  "name": "codex-deck-cli",
+  "version": "1.3.1",
+  "description": "Independent terminal dashboard for parallel Codex conversations and agents on Windows and macOS.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Shudufhadzo/codex-deck.git"
+  },
+  "homepage": "https://github.com/Shudufhadzo/codex-deck#readme",
+  "bugs": {
+    "url": "https://github.com/Shudufhadzo/codex-deck/issues"
+  },
+  "keywords": [
+    "codex",
+    "terminal",
+    "tui",
+    "agents"
+  ],
+  "bin": {
+    "codex-deck": "bin/codex-deck.cjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "os": [
+    "darwin",
+    "win32"
+  ],
+  "cpu": [
+    "arm64",
+    "x64"
+  ],
+  "files": [
+    "bin/codex-deck.cjs",
+    "bin/runtime.cjs",
+    "bin/runtimes.json",
+    "launch.py",
+    "follow.py",
+    "deck/__init__.py",
+    "deck/app.py",
+    "deck/engine.py",
+    "deck/library.py",
+    "deck/model.py",
+    "deck/rpc.py",
+    "deck/style.tcss",
+    "deck/usage.py",
+    "deck/views.py",
+    "browser/manifest.json",
+    "browser/worker.js",
+    "LICENSE",
+    "QUICKSTART.md",
+    "THIRD-PARTY-NOTICES.md",
+    "vendor/linkify_it",
+    "vendor/linkify_it_py-2.2.1.dist-info",
+    "vendor/markdown_it",
+    "vendor/markdown_it_py-4.3.0.dist-info",
+    "vendor/mdit_py_plugins",
+    "vendor/mdit_py_plugins-0.7.0.dist-info",
+    "vendor/mdurl",
+    "vendor/mdurl-0.1.2.dist-info",
+    "vendor/platformdirs",
+    "vendor/platformdirs-4.14.10.dist-info",
+    "vendor/pygments",
+    "vendor/pygments-2.21.0.dist-info",
+    "vendor/rich",
+    "vendor/rich-15.0.0.dist-info",
+    "vendor/textual",
+    "vendor/textual-8.2.8.dist-info",
+    "vendor/typing_extensions-4.16.0.dist-info",
+    "vendor/typing_extensions.py",
+    "!**/__pycache__/**",
+    "!**/*.pyc",
+    "!**/*.pyo"
+  ],
+  "scripts": {
+    "test": "node --test tests/npm.test.cjs",
+    "verify:install": "node scripts/verify-install.cjs",
+    "package": "node scripts/verify-install.cjs --release"
+  }
+}

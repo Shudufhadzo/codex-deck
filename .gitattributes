@@ -1,0 +1,5 @@
+* text=auto eol=lf
+
+# Keep the reviewed package bytes identical across Windows and macOS.
+vendor/** -text -whitespace linguist-vendored=true
+docs/*.svg linguist-generated=true

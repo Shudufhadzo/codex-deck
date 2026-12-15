@@ -1,0 +1,42 @@
+# User data and credentials
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.pfx
+*.p12
+.codex/
+auth.json
+host.json
+follow.cmd
+data/
+
+# Local records, diagnostics and legacy installer
+/.harness/
+/reference/
+/verification/*
+!/verification/browser.js
+!/verification/grid_preview.py
+/install.py
+
+# Build output and tools
+/outputs/
+/vendor/bin/
+node_modules/
+*.tgz
+*.zip
+*.log
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Local editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,26 @@
+{
+  "version": "3.11.18",
+  "release": "20261211",
+  "assets": {
+    "darwin-arm64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.11.18%2B20261211-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "size": 24510039,
+      "sha256": "4b206adc9ae9d1e0cb8047e46321f441a1161f5aa894b9ec4a9aa2a48b7b120b"
+    },
+    "win32-arm64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.11.18%2B20261211-aarch64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "size": 24542928,
+      "sha256": "7373b9e53b048cd778d974a59ecfc7bad6127705245968bdb90bb0e8a5bb36f3"
+    },
+    "darwin-x64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.11.18%2B20261211-x86_64-apple-darwin-install_only_stripped.tar.gz",
+      "size": 24235406,
+      "sha256": "e4d5c8d75b214febac5924dc5435dad1ec76026c0c7ce3d05615436a0a1c4386"
+    },
+    "win32-x64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.11.18%2B20261211-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "size": 25520487,
+      "sha256": "75454ad2bff6ccd362b42fef35fce26edcd49716d8df47fb68ef0161c579da91"
+    }
+  }
+}

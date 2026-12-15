@@ -1,0 +1,19 @@
+# Third-party notices
+
+Codex Deck is an independent terminal interface. The following Python libraries are bundled under vendor with their original licence and attribution files. Each path is relative to vendor.
+
+| Component | Version | Licence or notice |
+| --- | --- | --- |
+| linkify-it-py | 2.2.1 | linkify_it_py-2.2.1.dist-info/licenses/LICENSE |
+| markdown-it-py | 4.3.0 | markdown_it_py-4.3.0.dist-info/licenses/LICENSE and LICENSE.markdown-it |
+| mdit-py-plugins | 0.7.0 | mdit_py_plugins-0.7.0.dist-info/licenses/LICENSE and the notices in mdit_py_plugins/admon, container, deflist, footnote, front_matter and texmath |
+| mdurl | 0.1.2 | mdurl-0.1.2.dist-info/LICENSE |
+| platformdirs | 4.14.10 | platformdirs-4.14.10.dist-info/licenses/LICENSE |
+| Pygments | 2.21.0 | pygments-2.21.0.dist-info/licenses/LICENSE and AUTHORS |
+| Rich | 15.0.0 | rich-15.0.0.dist-info/licenses/LICENSE |
+| Textual | 8.2.8 | textual-8.2.8.dist-info/licenses/LICENSE |
+| typing_extensions | 4.16.0 | typing_extensions-4.16.0.dist-info/licenses/LICENSE |
+
+The npm archive contains no Python executable or OpenAI Codex binary. When no compatible Python is installed, Deck can retrieve [Astral’s standalone Python build](https://github.com/astral-sh/python-build-standalone/releases/tag/20261211). The runtime’s own licences remain in its distribution. The [OpenAI Codex CLI](https://github.com/openai/codex) is installed separately and uses the individual user’s credentials.
+
+The [MIT licence](LICENSE) covers Codex Deck. Third-party components retain their respective licences.
