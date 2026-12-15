@@ -2,22 +2,25 @@
 
 Use [Node.js](https://nodejs.org/en/download) 22 or newer with npm. The package targets Windows x64 and ARM64, Apple silicon and Intel Macs. Run the commands in PowerShell or Terminal.
 
-## Install from GitHub
+## Install from npm
 
 If you already use Codex on this computer, keep your current sign-in. Otherwise install the [Codex CLI](https://github.com/openai/codex) and sign in with your own account.
 
 ```sh
-npm install --global @openai/codex
+npm i -g @openai/codex
 codex login
 ```
 
-Install Deck from this repository.
+Install the [codex-deck-cli package](https://www.npmjs.com/package/codex-deck-cli) and start it in your project folder.
 
 ```sh
-npm install --global https://github.com/Shudufhadzo/codex-deck/archive/refs/tags/v1.3.1.tar.gz
+npm i -g codex-deck-cli
+codex-deck
 ```
 
-If you received the packaged ZIP, extract it once and keep the `.tgz` compressed. In the extracted folder, use `npm install --global ./codex-deck-cli-1.3.1.tgz` in place of the GitHub command.
+For a one-off run, use `npx codex-deck-cli`. If you want the current GitHub source instead, install Git and run `npm i -g Shudufhadzo/codex-deck`.
+
+If you received the packaged ZIP, extract it once and keep the `.tgz` compressed. In the extracted folder, run `npm i -g ./codex-deck-cli-1.3.2.tgz`.
 
 ## Check the installation
 
@@ -47,15 +50,15 @@ The interface libraries ship with Deck. Deck looks for a compatible local CPytho
 - **Command already exists.** Check its location with `Get-Command codex-deck -All` in PowerShell or `type -a codex-deck` on macOS. To try Deck alongside another launcher, run this from your working folder.
 
 ```sh
-npm exec --yes --package=https://github.com/Shudufhadzo/codex-deck/archive/refs/tags/v1.3.1.tar.gz -- codex-deck
+npx codex-deck-cli@latest
 ```
 
 ## Update or remove
 
-Install a newer version with its GitHub or local package command. If you connected the browser reader, run `codex-deck --disconnect-browser` before moving or removing Deck and remove the unpacked extension. Reconnect it from the new installation if needed.
+Run `npm i -g codex-deck-cli@latest` to update an npm installation. If you connected the browser reader, run `codex-deck --disconnect-browser` before moving or removing Deck and remove the unpacked extension. Reconnect it from the new installation if needed.
 
 ```sh
-npm uninstall --global codex-deck-cli
+npm uninstall -g codex-deck-cli
 ```
 
 Preferences, saved copies and any downloaded runtime remain under `%LOCALAPPDATA%\CodexDeck` on Windows or `~/Library/Application Support/CodexDeck` on macOS. Your login stays with Codex. Keep these folders private.
