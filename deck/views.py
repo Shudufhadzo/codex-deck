@@ -30,6 +30,7 @@ BADGES = (TEAL, BLUE, PINK, PURPLE, GOLD, LIME)
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 COLORS = {
     "You": BLUE,
+    "Question": GOLD,
     "Codex": TEAL,
     "ChatGPT": TEAL,
     "Team": PINK,
@@ -47,15 +48,15 @@ COLORS = {
 
 
 def status_color(pane):
-    if pane.status in {"Failed", "Offline", "Stopped", "Interrupted"}:
+    if pane.display_status in {"Failed", "Offline", "Stopped", "Interrupted"}:
         return RED
-    if pane.status in {"Needs input", "Retrying", "Starting", "Loading"}:
+    if pane.display_status in {"Needs input", "Retrying", "Starting", "Loading"}:
         return GOLD
-    if pane.status in {"Thinking", "Planning"}:
+    if pane.display_status in {"Thinking", "Planning"}:
         return PINK
-    if pane.status in {"Done", "Completed"}:
+    if pane.display_status in {"Done", "Completed"}:
         return LIME
-    return BLUE if pane.status == "Following" else TEAL if pane.active else MUTED
+    return BLUE if pane.display_status == "Following" else TEAL if pane.active else MUTED
 
 
 def transcript(pane, display, mode):
@@ -150,7 +151,7 @@ class Details(Vertical):
                     p.thread,
                     p.name,
                     p.reference,
-                    p.status,
+                    p.display_status,
                     p.child,
                     p.model,
                     p.effort,
@@ -166,7 +167,7 @@ class Details(Vertical):
         self.signature = key
         ready = [p.usage for p in panes if p.usage is not None]
         total = sum(usage.total for usage in ready) if ready else None
-        label = f"{shape[0]}×{shape[1]}"
+        label = "Split" if shape[0] == 1 and shape[1] > 1 else f"{shape[0]}×{shape[1]}"
         heading = Text("DETAILS", style="bold " + TEAL)
         heading.append(label.rjust(max(4, width - 7)), style=BLUE)
         heading.append("\n")
@@ -198,7 +199,7 @@ class Details(Vertical):
                 )
             )
             if tall:
-                line.append("\n  " + safe(compact(p.status, width - 4)), style=MUTED)
+                line.append("\n  " + safe(compact(p.display_status, width - 4)), style=MUTED)
             options.append(Option(line, id=str(p.slot)))
         before = self.agents.highlighted
         scroll = self.agents.scroll_y
@@ -213,7 +214,7 @@ class Details(Vertical):
         details = Text(
             f"Codex {selected + 1}  ", style="bold " + TEAL, no_wrap=True, overflow="ellipsis"
         )
-        details.append(safe(pane.status), style=status_color(pane))
+        details.append(safe(pane.display_status), style=status_color(pane))
         details.append("\n")
         if pane.reference:
             details.append(safe(pane.origin), style=BLUE)
@@ -277,6 +278,11 @@ class Panel(Vertical):
         self.last_signature = self.last_heading = None
         self.state = None
         self.header_line = Static(id=f"heading-{slot}", classes="heading")
+        self.expand_button = Static(" Expand ", id=f"expand-{slot}", classes="expand")
+        self.expand_button.tooltip = "Expand or restore this chat (Ctrl+E)"
+        self.question = Static(id=f"question-{slot}", classes="question", markup=False)
+        self.question.display = False
+        self.dragging = False
         self.feed = Static(classes="feed", markup=False)
         self.viewport = VerticalScroll(self.feed, classes="viewport", can_focus=False)
         self.editor = Composer(slot)
@@ -284,27 +290,60 @@ class Panel(Vertical):
         super().__init__(id=f"panel-{slot}", classes="panel")
 
     def compose(self):
-        yield self.header_line
+        with Horizontal(classes="heading-row"):
+            yield self.header_line
+            yield self.expand_button
         yield self.viewport
+        yield self.question
         yield self.meta
         yield self.editor
 
+    def on_mouse_down(self, event):
+        if (
+            self.has_class("expanded")
+            and event.button == 1
+            and event.screen_x == self.region.right - 1
+        ):
+            self.dragging = True
+            self.capture_mouse()
+            event.stop()
+
+    def on_mouse_move(self, event):
+        if self.dragging:
+            self.app.resize_split(event.screen_x)
+            event.stop()
+
+    def on_mouse_up(self, event):
+        if self.dragging:
+            self.dragging = False
+            self.release_mouse()
+            self.app.resize_split(event.screen_x)
+            try:
+                self.app.save_view()
+            except OSError:
+                self.app.notice("Could not save the split for next time.")
+            event.stop()
+
     def on_click(self, event):
-        if not isinstance(event.widget, Composer):
+        if event.widget in (self.header_line, self.expand_button, self.question):
+            event.stop()
+            self.app.action_pane(self.slot)
+            self.app.action_menu("answer" if event.widget is self.question else "expand")
+        elif not isinstance(event.widget, Composer):
             self.screen.set_focus(self.editor, scroll_visible=False)
 
     def on_mount(self):
         self.viewport.anchor()
 
     def render_heading(self, pane, mode, number):
-        active = pane.active and pane.status != "Needs input"
+        active = pane.active and pane.display_status != "Needs input"
         icon = (
             SPINNER[int(time.monotonic() * 8) % len(SPINNER)]
             if active
-            else ("✓" if pane.status in {"Done", "Completed"} else "●")
+            else ("✓" if pane.display_status in {"Done", "Completed"} else "●")
         )
-        width = self.size.width
-        key = (pane.name, pane.status, pane.child, pane.folder, mode, number, width, icon)
+        width = self.header_line.size.width
+        key = (pane.name, pane.display_status, pane.child, pane.folder, mode, number, width, icon)
         if self.last_heading == key:
             return
         self.last_heading = key
@@ -315,7 +354,11 @@ class Panel(Vertical):
         title = Text(no_wrap=True, overflow="ellipsis")
         title.append(f" Codex {number} ", style=f"bold {INK} on {BADGES[self.slot % len(BADGES)]}")
         room = width - title.cell_len
-        status = icon + " " + safe(pane.status) if room >= len(pane.status) + 3 else icon
+        status = (
+            icon + " " + safe(pane.display_status)
+            if room >= len(pane.display_status) + 3
+            else icon
+        )
         gap = room - len(status)
         if gap > 4:
             label = Text(safe(compact(name, 80)), style="bold " + WHITE)
@@ -336,6 +379,14 @@ class Panel(Vertical):
         self.last_signature = signature
         switched = pane is not self.state
         self.state = pane
+        self.question.display = bool(pane.questions)
+        if pane.questions:
+            first = next(iter(pane.questions.values()))
+            count = f" ({len(pane.questions)})" if len(pane.questions) > 1 else ""
+            line = Text(f" ? Ctrl+R{count}  {compact(first.title, 300)}", no_wrap=True)
+            line.truncate(max(1, self.size.width), overflow="ellipsis")
+            self.question.update(line)
+            self.question.tooltip = Text(first.render())
         content = transcript(pane, display, mode)
         if switched or self.feed.content != content:
             self.feed.update(content)
@@ -385,7 +436,8 @@ class Choose(Dialog):
 
     def compose(self):
         with Vertical(classes="dialog choice"):
-            yield Label(self.heading, classes="dialog-title", markup=False)
+            with VerticalScroll(classes="choice-prompt", can_focus=False):
+                yield Label(self.heading, classes="dialog-title", markup=False)
             yield OptionList(*(Option(Text(str(text))) for _, text in self.options), id="choices")
             yield Static("↑ ↓  Select     Enter  Apply     Esc  Close", classes="hints")
 

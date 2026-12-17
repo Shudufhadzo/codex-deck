@@ -18,6 +18,21 @@ let click,
   data = [];
 let tab = { id: 1, url: 'https://chatgpt.com/c/00000000-0000-4000-8000-000000000003' };
 let sample = 'part 1';
+let cards = [];
+function node(innerText, visible = true) {
+  return {
+    innerText, getClientRects: () => (visible ? [{}] : []),
+    closest: () => null, getAttribute: () => null,
+    matches: () => false, querySelectorAll: () => [],
+  };
+}
+function card(visible) {
+  return {
+    ...node('Which build? Stable Preview', visible),
+    querySelector: () => node('Which build?'),
+    querySelectorAll: () => [node('Stable'), node('Preview'), node('hidden', false)],
+  };
+}
 let context = {
   chrome: {
     action: {
@@ -43,7 +58,7 @@ let context = {
   location: new URL(tab.url),
   document: {
     title: 'sample',
-    querySelectorAll: () => [
+    querySelectorAll: (selector) => !selector.includes('data-message-author-role') ? cards : [
       {
         dataset: { messageAuthorRole: 'assistant' },
         getClientRects: () => [{}],
@@ -75,10 +90,25 @@ async function run() {
   sample = 'part 2';
   await tick();
   assert.equal(data.length, 2);
+  cards = [card(false)];
+  await tick();
+  assert.equal(data.length, 2);
+  cards.push(card(true));
+  await tick();
+  assert.equal(data.length, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(data.at(-1).questions)), [
+    { title: 'Which build?', options: ['Stable', 'Preview'] },
+  ]);
+  await tick();
+  assert.equal(data.length, 3);
+  cards = [];
+  await tick();
+  assert.equal(data.length, 4);
+  assert.equal(data.at(-1).questions.length, 0);
   await click(tab);
   assert.equal(tick, null);
   console.log(
-    'Browser simulation passed for opt-in, host ID, visible text, changes, duplicate suppression and stop.',
+    'Browser simulation passed for opt-in, host ID, visible text, question cards, removal, duplicate suppression and stop.',
   );
 }
 run().catch((e) => {

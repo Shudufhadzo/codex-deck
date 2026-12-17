@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import webbrowser
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from .views import Ask, Choose, Composer, Details, ModelPicker, Panel, Sessions
 
 LAYOUTS = {
     "grid": "Grid    ·  Grow with the team",
-    "lead": "Lead    ·  Three helpers on the right",
+    "lead": "Lead    ·  Stack other panes on the right",
     "columns": "Columns ·  Four side by side",
     "focus": "Focus   ·  One pane at a time",
 }
@@ -36,6 +37,8 @@ VIEWS = {
 }
 MENUS = {"layout": LAYOUTS, "mode": MODES, "commands": VIEWS}
 HELP = """Click a pane, choose it in Details, or press Alt+1 to Alt+9. Tab cycles all panes.
+Click a pane title or use Ctrl+E to expand or restore. Drag its right edge to resize.
+Click a question or use Ctrl+R to review and answer. Esc keeps it pending.
 F12 shows or hides Details. Counts are cumulative per conversation.
 Cached input and reasoning are subsets. A dash means no count is available.
 Enter sends. Alt+Enter adds a line. Paste multi-line prompts directly.
@@ -90,6 +93,8 @@ class Deck(App):
             ("f9", "reconnect"),
             ("f10", "zoom"),
             ("f12", "details"),
+            ("ctrl+e", "expand"),
+            ("ctrl+r", "answer"),
             ("ctrl+n", "new"),
             ("ctrl+q", "quit"),
             ("pageup", "back"),
@@ -136,6 +141,9 @@ class Deck(App):
         self.bottom = Static("", id="bottom", markup=False)
         self.selected = 0
         self.zoomed = False
+        self.expanded = 0 if self.arrangement == "lead" else None
+        split = prefs.get("split")
+        self.split = split if type(split) is int and 25 <= split <= 80 else 66
         self.dialog_lock = asyncio.Lock()
         self.sending = set()
         self.banner = ""
@@ -158,7 +166,7 @@ class Deck(App):
         self.set_interval(0.12, self.paint)
         if not self.offline:
             self.engine.schedule(self.begin())
-            self.set_interval(7, self.poll_board)
+            self.set_interval(3, self.poll_board)
             self.set_interval(3, self.poll_browser)
 
     def poll_browser(self):
@@ -219,6 +227,13 @@ class Deck(App):
         if refocus and len(self.screen_stack) == 1:
             self.root_screen.set_focus(self.panels[0].editor, scroll_visible=False)
 
+    def resize_split(self, screen_x):
+        width = self.grid.content_region.width
+        if width > 0:
+            left = screen_x - self.grid.content_region.x + 1
+            self.split = min(80, max(25, round(100 * left / width)))
+            self.arrange()
+
     def arrange(self, size=None):
         width, height = size or self.size
         narrow = width < 116
@@ -227,33 +242,39 @@ class Deck(App):
         self.details.display = self.show_details and width >= 72 and height >= 18
         room = width - (24 if narrow else 33) * int(self.details.display)
         single = self.zoomed or self.arrangement == "focus" or width < 70 or height < 17
-        shape = self.arrangement if len(self.panels) == 4 else "grid"
-        if shape == "lead" and height < 28:
-            shape = "grid"
+        if self.expanded is not None and self.expanded >= len(self.panels):
+            self.expanded = 0 if self.arrangement == "lead" else None
+        expanded = None if single else self.expanded
         columns, rows = grid_shape(len(self.panels))
         if single:
             columns, rows = 1, 1
-        elif shape == "lead":
-            columns, rows = 2, 3
-        elif shape == "columns":
+        elif expanded is not None:
+            columns, rows = 1, len(self.panels) - 1
+        elif self.arrangement == "columns" and len(self.panels) == 4:
             columns, rows = 4, 1
-        self.grid.set_class(single, "single")
-        for name in ("columns", "lead"):
-            self.grid.set_class(not single and shape == name, name)
-        self.root_screen.set_class(height < 39 or height // rows < 16, "short")
-        self.root_screen.set_class((height - 2) // rows < 10 or room // columns < 26, "dense")
+        short = height < 39 or height // rows < 16
+        usable = height - (2 if short else 4)
+        self.root_screen.set_class(short, "short")
+        self.root_screen.set_class(usable // rows < 10 or room // columns < 26, "dense")
         styles = self.grid.styles
         styles.grid_size_columns = columns
         styles.grid_size_rows = rows
-        col_unit = "1fr" if room - 1 >= columns * 13 else "16"
-        row_unit = "1fr" if height - 2 >= rows * 5 else "6"
-        styles.grid_columns = (
-            "3fr 2fr" if shape == "lead" and not single else " ".join([col_unit] * columns)
-        )
+        col_unit = "1fr" if room - 2 >= columns * 13 else "16"
+        min_height = 7 if expanded is not None else 5
+        row_unit = "1fr" if usable >= rows * min_height else str(max(min_height, 6))
+        styles.grid_columns = " ".join([col_unit] * columns)
         styles.grid_rows = " ".join([row_unit] * rows)
+        # Docking keeps the large session stationary while the side stack scrolls.
+        width = room - 3 - int(row_unit != "1fr")  # Padding and splitter gutter
+        left = min(width - 25, max(23, round(width * self.split / 100)))
         for i, panel in enumerate(self.panels):
             panel.display = not single or self.selected == i
             panel.set_class(i == self.selected, "selected")
+            panel.set_class(i == expanded, "expanded")
+            panel.styles.width = left if i == expanded else None
+            panel.expand_button.display = not single
+            panel.expand_button.update(" Restore " if i == expanded else " Expand ")
+            panel.border_subtitle = "Drag edge ↔" if i == expanded and left >= 34 else ""
 
     def sync_order(self):
         order = self.engine.board.display_order()
@@ -296,9 +317,12 @@ class Deck(App):
                 (self.grid.styles.grid_size_columns, self.grid.styles.grid_size_rows),
             )
         keys = f"Alt+1–{min(9, len(self.panels))}"
-        footer = f"{keys}  Pane    F12  Details    Ctrl+N  New    F8  Stop    F1  Help    Ctrl+Q  Quit    ·    {self.output_mode.title()} output"
+        footer = (
+            f"{keys} Pane   Ctrl+E Expand   Ctrl+R Answer   F12 Details"
+            "   Ctrl+N New   F8 Stop   F1 Help   Ctrl+Q Quit"
+        )
         if self.size.width < 114:
-            footer = f"{keys} Pane   F12 Details   Ctrl+N New   F8 Stop   F1 Help   Ctrl+Q Quit"
+            footer = f"{keys} Pane   Ctrl+E Expand   Ctrl+R Answer   F1 Help   Ctrl+Q Quit"
         if getattr(self, "_last_footer", "") != footer:
             self._last_footer = footer
             self.bottom.update(footer)
@@ -394,14 +418,96 @@ class Deck(App):
                 "layout": self.arrangement,
                 "commands": self.output_mode,
                 "details": self.show_details,
+                "split": self.split,
             },
         )
+
+    async def open_original(self, pane):
+        link = pane.link
+        if not chatgpt_link(link):
+            if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", pane.thread):
+                raise CodexError(
+                    "No original chat link available. Open the session in its source app."
+                )
+            link = "codex://threads/" + pane.thread
+        if not await asyncio.to_thread(webbrowser.open, link):
+            self.notice(link)
+
+    async def answer_question(self, pane):
+        questions = list(pane.questions.values())
+        if not questions:
+            self.notice("No pending question in this pane.")
+            return
+        question = questions[0]
+        if len(questions) > 1:
+            question = await self.dialog(
+                Choose("Pending questions", [(q, q.title) for q in questions])
+            )
+            if not question:
+                return
+        if pane.reference or pane.child:
+            launch = await self.dialog(
+                Ask(
+                    "Answer in the original chat",
+                    question.render() + "\n\nThis pane follows a read-only copy.",
+                    choices=[(True, "Open original"), (False, "Close")],
+                )
+            )
+            if launch:
+                await self.open_original(pane)
+            return
+        text = ""
+        if question.options:
+            options = [(label, label) for label in question.options]
+            text = await self.dialog(Choose(question.title, options + [("", "Write an answer…")]))
+            if text is None:
+                return
+        if not text:
+            text = await self.dialog(Ask("Answer question", question.title))
+        if not text or not text.strip():
+            return
+        try:
+            await self.engine.answer(pane, question, text)
+        except CodexError:
+            if (
+                pane.owned
+                or not self.engine.alive(pane)
+                or pane.questions.get(question.key) != question
+            ):
+                raise
+            launch = await self.dialog(
+                Ask(
+                    "Reply unconfirmed · Check the original chat",
+                    f"{question.title}\n\nYour answer\n{text}\n\n"
+                    "Deck could not confirm delivery to the other client. "
+                    "Check for an existing answer before pasting.",
+                    choices=[(True, "Copy & open"), (False, "Close")],
+                )
+            )
+            if launch:
+                self.copy_to_clipboard(text)
+                await self.open_original(pane)
 
     async def perform_menu(self, action, slot, arg=""):
         e = self.engine
         board = e.board
         pane = board.panes[slot]
-        if action == "details":
+        if action == "answer":
+            if slot in self.sending:
+                return
+            self.sending.add(slot)
+            try:
+                await self.answer_question(pane)
+            finally:
+                self.sending.discard(slot)
+        elif action == "expand":
+            self.zoomed = False
+            self.expanded = None if self.expanded == slot else slot
+            if self.arrangement == "focus" or (self.arrangement == "lead" and self.expanded is None):
+                self.arrangement = "grid"
+                self.save_view()
+            self.arrange()
+        elif action == "details":
             self.show_details = not self.show_details
             self.arrange()
             self.save_view()
@@ -430,6 +536,7 @@ class Deck(App):
             else:
                 if action == "layout":
                     self.arrangement, self.zoomed = choice, False
+                    self.expanded = 0 if choice == "lead" else None
                     self.arrange()
                 else:
                     self.output_mode = choice
@@ -519,10 +626,7 @@ class Deck(App):
             pane.name = compact(arg, 80)
             pane.change()
         elif action == "open":
-            if not chatgpt_link(pane.link):
-                raise ValueError("This pane has no original ChatGPT or cloud link.")
-            if not await asyncio.to_thread(webbrowser.open, pane.link):
-                self.notice(pane.link)
+            await self.open_original(pane)
         elif action == "import":
             path = arg or await self.dialog(
                 Ask(
@@ -557,6 +661,8 @@ class Deck(App):
             if command[1:].lower() not in set(MENUS) | {
                 "folder",
                 "zoom",
+                "expand",
+                "answer",
                 "details",
                 "help",
                 "sessions",
@@ -653,17 +759,20 @@ class Deck(App):
                 result = {"answers": answers}
                 for q in data.get("questions", []) if pane else []:
                     options = [
-                        (op["label"], op["label"] + " · " + op["description"])
+                        (
+                            op["label"],
+                            safe(" · ".join(filter(None, [op["label"], op.get("description")]))),
+                        )
                         for op in q.get("options") or []
                     ]
                     if options and q.get("isOther"):
-                        options.append((None, "Other…"))
+                        options.append(("", "Other…"))
                     reply = (
                         await self.dialog(Choose(title + " · " + safe(q["question"]), options))
                         if options
                         else None
                     )
-                    if not options or (reply is None and q.get("isOther")):
+                    if not options or (reply == "" and q.get("isOther")):
                         reply = await self.dialog(
                             Ask(title, safe(q["question"]), password=q.get("isSecret", False))
                         )

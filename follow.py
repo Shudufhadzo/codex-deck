@@ -25,13 +25,27 @@ def save(page):
     for item in page["messages"][-12:]:
         if item.get("role") in {"user", "assistant"} and isinstance(item.get("text"), str):
             messages.append({"role": item["role"], "text": item["text"][:10000]})
-    if not messages:
+    questions = []
+    cards = page.get("questions")
+    for card in cards[:8] if isinstance(cards, list) else ():
+        if not isinstance(card, dict) or not isinstance(card.get("title"), str):
+            continue
+        title = card["title"].strip()[:4000]
+        if title:
+            options = card.get("options")
+            labels = options[:12] if isinstance(options, list) else []
+            questions.append({
+                "title": title,
+                "options": [s.strip()[:1000] for s in labels if isinstance(s, str) and s.strip()],
+            })
+    if not messages and not questions and page.get("cleared") is not True:
         raise ValueError("Empty page")
     row = {
         "id": ident,
         "title": str(page.get("title") or "ChatGPT")[:120],
         "updatedAt": time.time(),
         "messages": messages,
+        "questions": questions,
         "source": "browser",
     }
     write_file("follow/" + ident + ".json", row)

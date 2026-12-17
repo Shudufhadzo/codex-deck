@@ -13,6 +13,7 @@ from .model import (
     PaneState,
     agent_label,
     compact,
+    history_key,
     possibly_active,
     team_instructions,
     title_of,
@@ -306,6 +307,7 @@ class Engine:
         pane.touch = time.monotonic()
         if method == "turn/started":
             pane.turn = data["turn"]["id"]
+            pane.begin_turn(pane.turn)
             pane.active_item = ""
             pane.set_status("Thinking")
         elif method == "turn/completed":
@@ -319,7 +321,7 @@ class Engine:
             pane.turn = pane.active_item = ""
             pane.external_busy = False
             for item in turn.get("items") or []:
-                if item.get("type") == "reasoning":
+                if item.get("type") in {"reasoning", "userMessage"} or item.get("questions"):
                     pane.add(item)
             pane.set_status(
                 {"interrupted": "Stopped", "failed": "Failed"}.get(turn["status"], "Done"),
@@ -500,7 +502,7 @@ class Engine:
             old = pane.history_version
             if page.get("data"):
                 newest = page["data"][0]
-                key = f"{newest['id']}:{newest['status']}:{len(newest.get('items', []))}"
+                key = history_key(newest)
                 if key != old:
                     pane.updated = time.time()
                 if key != old or pane.external_busy or newest["status"] == "inProgress":
@@ -549,7 +551,7 @@ class Engine:
                 if p.thread
                 and not p.owned
                 and not p.busy
-                and (not p.child or p.status not in {"Done", "Stopped", "Failed"})
+                and (not p.child or p.questions or p.status not in {"Done", "Stopped", "Failed"})
             ]
             lead = self.board.panes[0]
             if lead.thread and (lead.turn or lead.external_busy) and self.board.mode != "solo":
@@ -624,6 +626,45 @@ class Engine:
         pane.origin = "Deck"
         pane.external_busy = False
         pane.change()
+
+    async def answer(self, pane, question, text):
+        """A reply must target the exact request that was displayed, even after a refresh."""
+
+        def current():
+            return (
+                self.alive(pane)
+                and not pane.pending
+                and pane.questions.get(question.key) == question
+            )
+
+        if not text.strip() or not current():
+            raise CodexError("This question has changed or was already answered.")
+        if pane.reference or pane.child or not self.online:
+            raise CodexError("Answer in the original chat.")
+        message = question.reply(text.strip())
+        if pane.owned:
+            await self.submit(pane, message)
+        else:
+            # Never resume or replace another client's turn to deliver an answer.
+            ident, turn = pane.thread, pane.history_turn
+            latest = await self.server.history(ident, limit=1)
+            if not current() or pane.owned or pane.thread != ident or not latest.get("data"):
+                raise CodexError("This chat has changed. Check the latest question.")
+            pane.load_history(latest)
+            if not current() or pane.history_turn != turn or not turn:
+                raise CodexError("This question has changed or was already answered.")
+            await self.server.call(
+                "turn/steer",
+                {
+                    "threadId": ident,
+                    "expectedTurnId": turn,
+                    "input": [{"type": "text", "text": message, "text_elements": []}],
+                },
+            )
+        if current():
+            pane.answered.add(question.key)
+            pane.questions.pop(question.key)
+            pane.change()
 
     async def submit(self, pane, message, force=False, context="", helpers=None):
         if helpers is not None and not (1 <= helpers <= MAX_HELPERS):
@@ -702,6 +743,7 @@ class Engine:
             turn = response["turn"]
             if turn["id"] not in pane.finished and pane.turn != turn["id"]:
                 pane.turn = turn["id"]
+                pane.begin_turn(pane.turn)
                 pane.active_item = ""
                 pane.set_status("Thinking")
             if not pane.name:

@@ -1,5 +1,6 @@
 """Pane state, transcript normalization and team ownership."""
 
+import json
 import re
 import time
 from collections import OrderedDict
@@ -135,17 +136,111 @@ def team_instructions(free, required=False):
     )
 
 
+@dataclass(frozen=True)
+class Question:
+    key: str
+    title: str
+    options: tuple[str, ...]
+
+    def render(self):
+        return "\n".join([self.title, *(f"  {i}. {s}" for i, s in enumerate(self.options, 1))])
+
+    def reply(self, answer):
+        row = {"questionItemId": self.key, "question": self.title, "answer": answer}
+        return (
+            "<send_user_message_question_reply>\n"
+            + json.dumps([row], ensure_ascii=False).replace("<", "\\u003c")
+            + "\n</send_user_message_question_reply>"
+        )
+
+
+def question_key(ident, index):
+    return json.dumps(["request_user_input_async", ident, index], separators=(",", ":"))
+
+
+def questions_in(item):
+    rows = item.get("questions")
+    if item.get("type") != "agentMessage" or not isinstance(rows, list):
+        return
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            continue
+        title = row.get("title") or row.get("question")
+        if not isinstance(title, str) or not safe(title).strip():
+            continue
+        options = row.get("options")
+        labels = []
+        for option in options if isinstance(options, list) else ():
+            label = option.get("label") if isinstance(option, dict) else option
+            if isinstance(label, str) and safe(label).strip():
+                labels.append(safe(label).strip())
+        yield Question(question_key(item.get("id"), index), safe(title).strip(), tuple(labels))
+
+
+def replies_in(text):
+    """Only recognize complete, structured Codex replies, never casual mentions."""
+    start, end = "<send_user_message_question_reply>", "</send_user_message_question_reply>"
+    if not isinstance(text, str):
+        return {}
+    text = text.strip()
+    if not (text.startswith(start) and text.endswith(end)):
+        return {}
+    answers = {}
+    try:
+        rows = json.loads(text[len(start) : -len(end)])
+        for row in rows:
+            method, ident, index = json.loads(row["questionItemId"])
+            if (
+                method != "request_user_input_async"
+                or not isinstance(ident, str)
+                or type(index) is not int or index < 0
+                or not isinstance(row["answer"], str)
+            ):
+                return {}
+            answers[question_key(ident, index)] = row["answer"]
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return {}
+    return answers
+
+
+def history_key(turn):
+    # A client can finish a partial message or attach choices in place.
+    items = turn.get("items", [])
+    visible = tuple(
+        (
+            i.get("id"),
+            i.get("text"),
+            str(i.get("questions")),
+            tuple(part.get("text") for part in i.get("content") or [] if part.get("type") == "text"),
+        )
+        for i in items
+        if i.get("type") in {"agentMessage", "userMessage"}
+    )
+    return f"{turn['id']}:{turn['status']}:{len(items)}:{hash(visible)}"
+
+
 def normalize_item(item, display):
     kind = item.get("type")
     if kind == "userMessage":
         pieces = [
-            piece.get("text", "")
+            ("\n".join(replies_in(piece.get("text", "")).values()) or piece.get("text", ""))
             if piece.get("type") == "text"
             else f"[{piece.get('type', 'attachment')}]"
             for piece in item.get("content", [])
         ]
         return "You", "\n".join(pieces)
     if kind == "agentMessage":
+        questions = list(questions_in(item))
+        if questions:
+            body = (item.get("text") or "").strip()
+            # Some clients have already supplied a visible copy of the full card.
+            if body and all(
+                q.title in body and all(option in body for option in q.options) for q in questions
+            ):
+                return "Question", body
+            if body == questions[0].title:
+                body = ""
+            return "Question", "\n\n".join(filter(None, [body, *(q.render() for q in questions)]))
         return "Codex", item.get("text", "")
     if kind == "reasoning":
         parts = public_item(item)["summary"]
@@ -216,6 +311,9 @@ class PaneState:
     reference: str = ""
     updated: int = 0
     history_version: str = ""
+    history_turn: str = ""
+    questions: dict[str, Question] = field(default_factory=dict)
+    answered: set[str] = field(default_factory=set)
     revision: int = 0
     finished: set = field(default_factory=set)
     finished_at: float = 0
@@ -244,8 +342,12 @@ class PaneState:
         self.revision += 1
 
     @property
+    def display_status(self):
+        return "Needs input" if self.questions else self.status
+
+    @property
     def active(self):
-        return self.busy or self.external_busy or self.status in ACTIVE
+        return bool(self.questions) or self.busy or self.external_busy or self.status in ACTIVE
 
     def display_key(self):
         if self.active:
@@ -268,10 +370,30 @@ class PaneState:
             self.status = status
             self.change()
 
+    def begin_turn(self, ident):
+        if self.history_turn != ident:
+            self.history_turn = ident
+            self.questions.clear()
+            self.answered.clear()
+            self.change()
+
+    def track_questions(self, item):
+        if item.get("type") == "userMessage":
+            for part in item.get("content", []):
+                if part.get("type") == "text":
+                    for key in replies_in(part.get("text", "")):
+                        self.answered.add(key)
+                        self.questions.pop(key, None)
+        elif item.get("questions"):
+            for question in questions_in(item):
+                if question.key not in self.answered:
+                    self.questions[question.key] = question
+
     def add(self, item, key=None):
         key = key or item.get("id")
         if not key:
             return
+        self.track_questions(item)
         self.items[key] = public_item(item, self.items.get(key))
         while len(self.items) > 380:
             self.items.popitem(last=False)
@@ -325,9 +447,11 @@ class PaneState:
         self.cursor = page.get("nextCursor") if older or not self.history_version else self.cursor
         if turns and not older:
             latest = turns[0]
-            self.history_version = (
-                f"{latest['id']}:{latest['status']}:{len(latest.get('items', []))}"
-            )
+            self.history_version = history_key(latest)
+            self.begin_turn(latest["id"])
+            self.questions.clear()
+            for item in latest.get("items", []):
+                self.track_questions(item)
             if not self.owned:
                 self.external_busy = possibly_active(latest, self.updated)
                 status = "Following" if self.external_busy else "Saved"
@@ -387,6 +511,7 @@ class Board:
                 p.child
                 and p.parent == self.panes[0].thread
                 and not p.busy
+                and not p.questions
                 and not p.draft
                 and p.status in {"Done", "Stopped", "Failed"}
                 and (next_batch or p.batch < self.panes[0].batch)
@@ -426,7 +551,10 @@ class Board:
             return
         self.placed.clear()
         for p in self.panes[1:]:
-            if p.child and p.parent == lead.thread and not (p.busy or p.draft or p.external_busy):
+            if (
+                p.child and p.parent == lead.thread
+                and not (p.busy or p.draft or p.external_busy or p.questions)
+            ):
                 self.panes[p.slot] = PaneState(p.slot, lead.cwd, effort=self.default_effort)
         self.trim()
 

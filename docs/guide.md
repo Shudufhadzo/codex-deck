@@ -35,7 +35,11 @@ The default grid keeps four panes beside a vertical **Details** column. It grows
 | 10–12 | 4×3 |
 | 13–16 | 4×4 |
 
-Larger teams follow the same pattern. Extra slots are ready to use. Clear unneeded sessions with **Ctrl+N** to collapse empty trailing rows or columns. Lead and Columns layouts switch to a grid above four panes. Use **F10** to concentrate on one pane. In very small terminals, Deck temporarily hides Details or shows one editor so you can still type.
+Larger teams follow the same pattern. Extra slots are ready to use. Clear unneeded sessions with **Ctrl+N** to collapse empty trailing rows or columns. Columns switches to a grid above four panes.
+
+Click **Codex 1** or **Expand** in any header to enlarge that chat on the left. Other agents stay interactive in a scrollable stack on the right. Drag the bright right edge of the large pane to resize the split. Deck remembers the width. Click another title to switch, or click **Restore** to return to the grid. **Ctrl+E** and **/expand** toggle the selected pane. Choose **F4 → Lead** to start with the lead expanded.
+
+Use **F10** to hide all other chats temporarily. Press **F10** again to return. In very small terminals, Deck temporarily hides Details or shows one editor so you can still type.
 
 The right column lists each pane and its **cumulative token count**. Click a row to focus that editor. Below the list, Deck shows the selected conversation’s status, model, reasoning level, input, cached input, output, reasoning tokens, last call and context limit. Cached input is part of input. Reasoning tokens are part of output. The context limit is the model’s capacity for one request.
 
@@ -78,12 +82,22 @@ Use Solo for independent jobs. Each has its own composer, conversation, model an
 | F7 | Choose a model and reasoning level together |
 | F8 | Interrupt a local turn |
 | F9 | Reconnect when idle |
+| Ctrl+E | Expand or restore the selected conversation |
+| Ctrl+R | Review pending questions in the selected conversation |
 | F10 | Zoom the selected pane |
 | F12 | Hide or show Details |
 | Ctrl+N | Start fresh in a pane. Saved history stays available |
 | Ctrl+Q | Exit. Running work and unsent drafts prompt for confirmation |
 
 Use /effort medium or /effort high to set reasoning effort, /name to label a pane, and /more to load older turns. The viewport keeps a bounded amount of history and output for performance. Use the original Codex conversation for long logs and rich attachments. F4, F5 and F12 choices persist locally.
+
+## Follow-up questions
+
+A structured question shows **Needs input** and an amber bar above the editor. Click the bar, press **Ctrl+R** or type **/answer**. If several questions are open, select one. Choose an option or write a custom reply. Press **Esc** to leave it pending. Your normal draft stays in place. Follow-up questions and answers appear in the transcript even in Quiet mode.
+
+Deck checks followed Codex sessions for changes approximately every three seconds. Questions appear when the other client saves them. Matching replies clear the bar. Deck can answer requests it owns. For another client's active session it checks the question again and targets only the original turn. If delivery is unconfirmed, you can copy your answer and open the original conversation. Check there before pasting. The Codex desktop app must be installed for local thread links.
+
+Browser copies and helper previews offer **Open original**. Their replies must be submitted in the source chat. A ChatGPT export is a static snapshot and cannot report new questions.
 
 ## Pick up existing sessions
 
@@ -105,7 +119,7 @@ The optional extension makes a local copy of the text currently displayed in a s
 
 Before moving or removing an installation, run **codex-deck --disconnect-browser** and remove the unpacked extension. Reconnect after moving the package.
 
-The extension requests temporary access to the selected tab, permission to read the displayed message elements and permission to talk to the local helper. It reads up to 12 rendered user and assistant messages, capped at 10,000 characters each. It can read the selected page after you click the toolbar button. It does not request cookie access. New browser layouts or browser policies may affect compatibility. The extension never posts messages to ChatGPT. Removing the extension stops future browser access.
+The extension requests temporary access to the selected tab, permission to read the displayed messages and question cards and permission to talk to the local helper. It reads up to 12 rendered user and assistant messages, capped at 10,000 characters each. It also reads up to eight visible question cards with up to twelve choices each. It skips form values. If you already installed the unpacked reader, reload it on the extensions page, refresh your chat and enable following again. It can read the selected page after you click the toolbar button. It does not request cookie access. New browser layouts or browser policies may affect compatibility. The extension never posts messages to ChatGPT. Removing the extension stops future browser access.
 
 ## Data and permissions
 

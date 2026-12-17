@@ -182,6 +182,31 @@ async def main():
             )
             (folder / f"Codex-Deck-{size}.svg").write_text(svg, encoding="utf-8", newline="\n")
             print("Verified sample", size, "panes", slot + 1, "combined", total)
+            if slot == 3:
+                lead.add({
+                    "id": "sample-question", "type": "agentMessage", "text": "",
+                    "questions": [{
+                        "title": "Which checkout flow should we test next?",
+                        "options": ["Guest checkout", "Signed-in checkout", "Both flows"],
+                    }],
+                })
+                app.split = 66
+                await pilot.click("#heading-0")
+                await pilot.pause(0.3)
+                with patch.object(
+                    Console, "export_svg", partialmethod(Console.export_svg, code_format=template)
+                ):
+                    expanded = app.export_screenshot(
+                        title="Codex Deck   /   Expanded chat   /   Sample data", simplify=True
+                    )
+                assert "Needs" in expanded and "Restore" in expanded and "Ctrl+R" in expanded
+                assert "https://cdnjs" not in expanded
+                (folder / "Codex-Deck-expanded.svg").write_text(expanded, encoding="utf-8")
+                print("Verified expanded chat with follow-up question")
+                await pilot.click("#expand-0")
+                lead.items.pop("sample-question")
+                lead.questions.clear()
+                lead.change()
 
 
 asyncio.run(main())

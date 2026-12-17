@@ -76,22 +76,6 @@ Screen.narrow #details { width: 23; padding: 0; }
     padding: 0 1;
     height: 1fr;
 }
-#grid.lead {
-    grid-size: 2 3;
-    grid-columns: 3fr 2fr;
-    grid-rows: 1fr 1fr 1fr;
-}
-#grid.lead #panel-0 { row-span: 3; }
-#grid.columns {
-    grid-size: 4 1;
-    grid-columns: 1fr 1fr 1fr 1fr;
-    grid-rows: 1fr;
-}
-#grid.single {
-    grid-size: 1 1;
-    grid-columns: 1fr;
-    grid-rows: 1fr;
-}
 .panel {
     height: 1fr;
     width: 1fr;
@@ -104,7 +88,32 @@ Screen.narrow #details { width: 23; padding: 0; }
     border: round #b8ff52;
     background: #10182d;
 }
-.heading {
+.panel.expanded {
+    dock: left;
+    height: 100%;
+    border-right: thick #32ffcb;
+    border-subtitle-color: #32ffcb;
+    border-subtitle-align: right;
+    margin-right: 1;
+}
+.heading { width: 1fr; height: 1; }
+.heading:hover, .expand:hover { background: #303662; color: #d7fff4; }
+.expand {
+    width: auto;
+    height: 1;
+    margin-left: 1;
+    color: #81eeff;
+    background: #1b2751;
+}
+.expanded .expand { color: #32ffcb; background: #153646; }
+.question {
+    height: 1;
+    color: #ffdc74;
+    background: #3a2b28;
+    text-style: bold;
+}
+.question:hover { color: #151121; background: #ffdc74; }
+.heading-row {
     height: 1;
     margin-bottom: 1;
 }
@@ -137,13 +146,13 @@ Composer > .text-area--cursor { color: #080c1f; background: #34ffc2; }
     background: #121631;
     color: #a7c7ff;
 }
-Screen.short .heading { margin-bottom: 0; }
+Screen.short .heading-row { margin-bottom: 0; }
 Screen.short .meta { margin: 0; }
 Screen.short Composer { height: 2; }
 Screen.short #top { height: 1; }
 Screen.short #usage-summary { padding-top: 0; height: 3; }
 Screen.narrow .wide { display: none; }
-Screen.dense .heading { margin-bottom: 0; }
+Screen.dense .heading-row { margin-bottom: 0; }
 Screen.dense .meta { display: none; }
 Screen.dense Composer { height: 1; }
 Screen.dense .panel { padding: 0; }
@@ -170,8 +179,10 @@ Dialog { align: center middle; background: #040516 70%; }
     padding: 0 1;
 }
 .dialog OptionList > .option-list--option-highlighted { background: #213b4a; color: #baff70; }
-.choice { max-width: 70; }
-#choices { height: auto; max-height: 17; }
+.choice { max-width: 82; }
+.choice-prompt { height: auto; max-height: 30vh; scrollbar-size: 1 1; }
+.choice .dialog-title { height: auto; }
+#choices { height: auto; max-height: 40vh; }
 .library { height: 85%; }
 #sessions { height: 1fr; }
 .tabs { height: 2; }

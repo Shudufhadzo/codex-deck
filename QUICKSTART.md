@@ -18,9 +18,20 @@ npm i -g codex-deck-cli
 codex-deck
 ```
 
-For a one-off run, use `npx codex-deck-cli`. If you want the current GitHub source instead, install Git and run `npm i -g Shudufhadzo/codex-deck`.
+For a one-off run, use `npx codex-deck-cli@latest`. If you want the current GitHub source instead, install Git and run `npm i -g Shudufhadzo/codex-deck`.
 
-If you received the packaged ZIP, extract it once and keep the `.tgz` compressed. In the extracted folder, run `npm i -g ./codex-deck-cli-1.3.2.tgz`.
+If you received the packaged ZIP, extract it once and keep the `.tgz` compressed. In the extracted folder, run `npm i -g ./codex-deck-cli-1.4.0.tgz`.
+
+## Update Codex Deck
+
+GitHub pushes and npm releases are separate. To install the latest published version, run
+
+```sh
+npm i -g codex-deck-cli@latest
+codex-deck --version
+```
+
+Start a new Deck window to use the update. If you use the optional unpacked browser extension, reload it on the browser's extensions page and refresh the chat tab.
 
 ## Check the installation
 

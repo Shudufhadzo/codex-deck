@@ -69,6 +69,7 @@ def chatgpt_session(row):
         "statusText": "Browser" if row.get("source") == "browser" else "Snapshot",
         "url": "https://chatgpt.com/c/" + row["id"],
         "messages": row.get("messages", []),
+        "questions": row.get("questions", []),
     }
 
 
@@ -198,6 +199,8 @@ def show_reference(pane, row):
     pane.link = row.get("url") or ""
     pane.set_status(row["statusText"].replace("_", " ").title())
     pane.items.clear()
+    pane.questions.clear()
+    pane.answered.clear()
     pane.log(pane.name, row["kind"])
     if pane.origin == "Cloud":
         pane.log(
@@ -210,4 +213,6 @@ def show_reference(pane, row):
         for msg in row.get("messages", [])[-80:]:
             if isinstance(msg, dict) and msg.get("role") in {"user", "assistant"}:
                 pane.log(safe(msg.get("text", "")), "You" if msg["role"] == "user" else "ChatGPT")
+        if row.get("questions"):
+            pane.add({"type": "agentMessage", "id": "browser.card", "questions": row["questions"]})
     pane.log("Use /open for the original or /fork followed by a request to continue here.", "Deck")
