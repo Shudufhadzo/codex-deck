@@ -13,12 +13,30 @@ function conversation(url) {
 async function badge(tabId, text, title) {
   await chrome.action.setBadgeBackgroundColor({
     tabId,
-    color: text === 'ON' ? '#176455' : '#804033',
+    color: text === 'ON' || text === 'F3' ? '#176455' : '#804033',
   });
   await chrome.action.setBadgeText({ tabId, text });
   await chrome.action.setTitle({ tabId, title });
 }
 chrome.action.onClicked.addListener(async (tab) => {
+  // A click on a project landing page saves only that project's visible title and path.
+  try {
+    const url = new URL(tab.url);
+    if (
+      url.origin === 'https://chatgpt.com' &&
+      /^\/g\/g-p-[a-f0-9]{32}(?:-[\w-]+)?\/project\/?$/.test(url.pathname)
+    ) {
+      const title = (tab.title || '').replace(/^ChatGPT\s*[-–—]\s*|\s*[-–—]\s*ChatGPT$/gi, '');
+      const result = await chrome.runtime.sendNativeMessage(host, {
+        projectPath: url.pathname,
+        title: title.trim().slice(0, 160),
+      });
+      if (!result?.ok) throw Error('Project could not be saved');
+      return badge(tab.id, 'F3', 'Saved a ChatGPT project shortcut in Codex Deck.');
+    }
+  } catch {
+    return badge(tab.id, '!', 'Open the ChatGPT project page and check the Deck connection.');
+  }
   const id = conversation(tab.url);
   if (!id) return badge(tab.id, '?', 'Select a saved chat on chatgpt.com first.');
   try {

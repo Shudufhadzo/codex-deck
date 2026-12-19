@@ -1,6 +1,6 @@
 {
   "name": "codex-deck-cli",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "description": "Independent terminal dashboard for parallel Codex conversations and agents on Windows and macOS.",
   "license": "MIT",
   "publishConfig": {

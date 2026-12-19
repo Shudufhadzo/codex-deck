@@ -1,6 +1,8 @@
 """Views for the adaptive grid of independently focused terminal panes."""
 
+import asyncio
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from rich.text import Text
@@ -12,7 +14,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
-from .library import chat_rows, cloud_session, dated
+from .library import chat_rows, cloud_session, dated, web_projects
 from .model import compact, effort_label, normalize_item, safe, title_of
 from .rpc import cloud_tasks
 
@@ -325,7 +327,11 @@ class Panel(Vertical):
             event.stop()
 
     def on_click(self, event):
-        if event.widget in (self.header_line, self.expand_button, self.question):
+        if event.widget is self.meta and self.meta.has_class("select-project"):
+            event.stop()
+            self.app.action_pane(self.slot)
+            self.app.action_menu("folder")
+        elif event.widget in (self.header_line, self.expand_button, self.question):
             event.stop()
             self.app.action_pane(self.slot)
             self.app.action_menu("answer" if event.widget is self.question else "expand")
@@ -343,12 +349,12 @@ class Panel(Vertical):
             else ("✓" if pane.display_status in {"Done", "Completed"} else "●")
         )
         width = self.header_line.size.width
-        key = (pane.name, pane.display_status, pane.child, pane.folder, mode, number, width, icon)
+        key = (pane.name, pane.project_name, pane.display_status, pane.child, pane.folder, mode, number, width, icon)
         if self.last_heading == key:
             return
         self.last_heading = key
         self.set_class(active, "busy")
-        name = pane.name or ("Lead" if mode == "auto" and self.slot == 0 else pane.folder)
+        name = pane.name or pane.project_name or ("Lead" if mode == "auto" and self.slot == 0 else pane.folder)
         if pane.child and width >= 46:
             name = "Helper · " + name
         title = Text(no_wrap=True, overflow="ellipsis")
@@ -401,7 +407,7 @@ class Panel(Vertical):
             owner = "via lead" if pane.child else pane.origin
             info = "  ·  ".join(
                 filter(
-                    None, [model, effort_label(pane.effort) if model else "", pane.folder, owner]
+                    None, [model, effort_label(pane.effort) if model else "", pane.project_name or pane.folder, owner]
                 )
             )
             placeholder = (
@@ -415,7 +421,14 @@ class Panel(Vertical):
                 if not pane.thread
                 else "Continue this chat…"
             )
-        self.meta.update(Text(safe(info), style="#9ab4e8", no_wrap=True, overflow="ellipsis"))
+        fresh = not (pane.thread or pane.reference or pane.pending)
+        self.meta.set_class(fresh, "select-project")
+        if fresh:
+            label = pane.project_name or pane.folder
+            info = f"F3  {label}  ·  {model}  ·  {effort_label(pane.effort)}"
+            if not pane.project_chosen:
+                info = f"F3  Choose project  ·  {label}  ·  {model}"
+        self.meta.update(Text(safe(info), style=BLUE if fresh else "#9ab4e8", no_wrap=True, overflow="ellipsis"))
         self.meta.tooltip = pane.cwd
         self.editor.placeholder = placeholder
         if switched and self.editor.text != pane.draft:
@@ -576,6 +589,156 @@ class Ask(Dialog):
     @on(Button.Pressed)
     def decide(self, event):
         self.dismiss(self.choices[int(event.button.id.split("-")[1])][0])
+
+
+@dataclass(frozen=True)
+class ProjectChoice:
+    name: str
+    path: str
+    ident: str = ""
+    url: str = ""
+
+
+class ProjectPicker(Dialog):
+    """Choose where a new thread belongs without touching the current conversation."""
+
+    def __init__(self, engine, pane, sending=False, new=False):
+        super().__init__()
+        self.engine, self.pane = engine, pane
+        self.sending = sending
+        self.new = new
+        self.web_only = False
+        self.choices = []
+        self.matches = []
+        self.ready = False
+        self.info = ""
+
+    def compose(self):
+        with Vertical(classes="dialog library project-picker"):
+            title = "Choose project and send" if self.sending else "New chat   /   Choose project"
+            yield Label(title, classes="dialog-title")
+            yield Input(placeholder="Search projects or folders…", id="project-search")
+            with Horizontal(classes="tabs project-sources"):
+                yield Static("Loading projects…", id="project-info", markup=False)
+                yield Button("ChatGPT links", id="web-filter", disabled=True)
+            yield OptionList(id="projects")
+            with Horizontal(classes="project-actions"):
+                verb = "Send" if self.sending else "Select"
+                yield Static(f"↓ Browse   Enter {verb}   Esc Back", classes="project-hint")
+                if self.new:
+                    yield Button("Clear pane", id="clear-pane")
+                yield Button("Other folder…", id="other-folder")
+
+    def on_resize(self, event: events.Resize):
+        self.set_class(event.size.height < 26, "compact-picker")
+
+    @on(Button.Pressed, "#clear-pane")
+    def clear_pane(self):
+        self.dismiss("clear")
+
+    @on(Button.Pressed, "#web-filter")
+    def web_filter(self, event):
+        self.web_only = not self.web_only
+        event.button.label = "All projects" if self.web_only else "ChatGPT links"
+        search = self.query_one(Input)
+        search.value = ""
+        search.focus()
+        self.filter_projects()
+
+    def on_mount(self):
+        self.query_one(Input).focus()
+        self.run_worker(self.load(), exit_on_error=False)
+
+    async def load(self):
+        current = ProjectChoice("Use folder only", self.pane.cwd)
+        local = []
+        try:
+            rows = await self.engine.server.projects() if self.engine.online else []
+            for row in rows:
+                for root in row.get("roots") or []:
+                    path = root.get("path") if isinstance(root, dict) else None
+                    if isinstance(path, str) and Path(path).is_absolute():
+                        name = safe(row.get("name") or Path(path).name or path)
+                        local.append(ProjectChoice(name, path, row["id"]))
+            self.info = f"Saved folders  ·  {len(local)}" if local else "No saved folders available"
+        except (RuntimeError, OSError, ValueError):
+            self.info = "Project list unavailable · F9 reconnects"
+        try:
+            links = await asyncio.to_thread(web_projects)
+        except OSError:
+            links = []
+        if not self.is_mounted:
+            return
+        preferred = next(
+            (
+                p for p in local
+                if Path(p.path) == Path(current.path)
+                and (not self.pane.project_id or p.ident == self.pane.project_id)
+            ),
+            None,
+        )
+        self.choices = [current, *local]
+        if preferred and (self.pane.project_id or not self.pane.project_chosen):
+            self.choices.remove(preferred)
+            self.choices.insert(0, preferred)
+        if links:
+            button = self.query_one("#web-filter", Button)
+            button.disabled = False
+            button.label = f"ChatGPT links ({len(links)})"
+            button.tooltip = "Open a project in ChatGPT without sending your draft"
+            self.choices.extend(ProjectChoice(name, "", url=url) for name, url in links)
+        else:
+            self.query_one("#web-filter", Button).display = False
+        self.ready = True
+        self.filter_projects()
+
+    @on(Input.Changed, "#project-search")
+    def filter_projects(self):
+        if not self.ready:
+            return
+        term = self.query_one(Input).value.strip().casefold()
+        self.matches = [
+            p for p in self.choices
+            if (not self.web_only or p.url)
+            and (term in p.name.casefold() or term in p.path.casefold())
+        ]
+        if term:
+            self.matches.sort(key=lambda p: (term != p.name.casefold(), term not in p.name.casefold()))
+        options = self.query_one("#projects", OptionList)
+        options.clear_options()
+        listing = []
+        for p in self.matches:
+            line = Text()
+            label = "ChatGPT ↗" if p.url else "Codex" if p.ident else "Folder"
+            line.append(f" {label:<10}", style="bold " + (PINK if p.url else TEAL))
+            line.append(safe(p.name), style="bold " + WHITE)
+            line.append("\n  " + (safe(p.path) or "Open in ChatGPT · no local folder"), style=MUTED)
+            listing.append(Option(line))
+        options.add_options(listing)
+        if listing:
+            options.highlighted = 0
+        info = "Opens in ChatGPT · draft stays here" if self.web_only else self.info
+        self.query_one("#project-info", Static).update(info if listing else "No matching projects")
+
+    @on(Input.Submitted)
+    def use_first(self):
+        if self.matches:
+            self.dismiss(self.matches[0])
+
+    @on(OptionList.OptionSelected)
+    def select(self, event):
+        if event.option_index < len(self.matches):
+            self.dismiss(self.matches[event.option_index])
+
+    @on(Button.Pressed, "#other-folder")
+    def other(self):
+        self.dismiss("manual")
+
+    def on_key(self, event):
+        if event.key == "down" and isinstance(self.focused, Input) and self.matches:
+            self.query_one(OptionList).focus()
+            event.stop()
+            event.prevent_default()
 
 
 class Sessions(Dialog):

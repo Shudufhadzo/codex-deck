@@ -32,6 +32,7 @@ The lead stays in the first pane. Active helpers come next, then completed helpe
 | What you want to do | How |
 | --- | --- |
 | Work independently in each pane | Start with `codex-deck --mode solo` |
+| Start a new chat in a saved project | **Ctrl+N**, or **F3** in a fresh pane. Search by name or folder. |
 | Pick up recent sessions | Start with `codex-deck --latest` or press **F2** |
 | Move between panes | Click a pane or press **Tab** and **Shift+Tab** |
 | Adjust the layout or command output | **F4** or **F5** |
@@ -39,6 +40,7 @@ The lead stays in the first pane. Active helpers come next, then completed helpe
 | Expand a chat beside the others | Click its title or press **Ctrl+E**. Drag the bright right edge to resize |
 | Review a pending question | Click the amber question bar or press **Ctrl+R** |
 | Show just one conversation | **F10** |
+| Choose access for the selected folder | **F11** or **/access** |
 | Show token usage per conversation | **F12** |
 | Open help or quit | **F1** or **Ctrl+Q** |
 
@@ -48,7 +50,7 @@ Every pane follows its latest output. Deck shows activity and the summaries Code
 
 ## Before you start
 
-- New sessions can edit the selected workspace. Use `codex-deck --read-only` for a review. If multiple agents edit one project, assign different files or separate working folders.
+- Deck inherits the selected project's local Codex permissions, including Full Access. Check the bottom bar before sending a message. **F11** changes access for this folder until Deck closes. Full Access permits commands without routine approval and changes outside the workspace. Use `codex-deck --read-only` for a review.
 - Deck keeps preferences, previews and imported chats on this computer. The optional [ChatGPT browser reader](https://github.com/Shudufhadzo/codex-deck/blob/main/docs/guide.md#follow-a-chatgpt-browser-conversation) follows a conversation only after you enable it. Prompts you send use your Codex account.
 - The Python interface libraries are included. On first use, Deck looks for CPython 3.11 or newer and can download a verified runtime for your user account. [Setup options](https://github.com/Shudufhadzo/codex-deck/blob/main/QUICKSTART.md#python-runtime) let you disable downloads.
 

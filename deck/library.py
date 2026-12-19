@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import tempfile
 import zipfile
@@ -38,6 +39,31 @@ def write_file(name, payload):
         os.replace(out.name, path)
     finally:
         Path(out.name).unlink(missing_ok=True)
+
+
+def web_project_id(path):
+    match = re.fullmatch(r"/g/(g-p-[0-9a-f]{32})(?:-[\w-]+)?/project/?", path)
+    return match[1] if match else None
+
+
+def save_web_project(title, path):
+    ident = web_project_id(path)
+    if not ident or not isinstance(title, str) or not title.strip():
+        raise ValueError("Expected a ChatGPT project name and path")
+    write_file(f"web-projects/{ident}.json", {"name": safe(title)[:160], "path": path})
+
+
+def web_projects():
+    """Local shortcuts only. Never send a web project identifier to thread/start."""
+    result = []
+    for file in (home_dir() / "web-projects").glob("g-p-*.json"):
+        row = read_file("web-projects/" + file.name, {})
+        if not isinstance(row, dict):
+            continue
+        path, name = row.get("path"), row.get("name")
+        if isinstance(path, str) and isinstance(name, str) and web_project_id(path) == file.stem:
+            result.append((safe(name), "https://chatgpt.com" + path))
+    return sorted(result)
 
 
 def cloud_session(task):

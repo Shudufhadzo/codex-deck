@@ -107,8 +107,14 @@ async function run() {
   assert.equal(data.at(-1).questions.length, 0);
   await click(tab);
   assert.equal(tick, null);
+  const projectPath = '/g/g-p-0123456789abcdef0123456789abcdef-demo/project';
+  await click({ ...tab, url: 'https://example.org' + projectPath });
+  assert.equal(data.length, 4);
+  await click({ ...tab, url: 'https://chatgpt.com' + projectPath + '?private=omit', title: 'Demo - ChatGPT' });
+  assert.equal(badge, 'F3');
+  assert.deepEqual(JSON.parse(JSON.stringify(data.at(-1))), { projectPath, title: 'Demo' });
   console.log(
-    'Browser simulation passed for opt-in, host ID, visible text, question cards, removal, duplicate suppression and stop.',
+    'Browser simulation passed for opt-in, host ID, visible text, question cards, removal, duplicate suppression, stop and project shortcuts.',
   );
 }
 run().catch((e) => {

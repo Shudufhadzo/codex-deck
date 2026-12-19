@@ -302,6 +302,21 @@ class Server:
                 await self.reader
         self.process = None
 
+    async def projects(self):
+        """Use the desktop catalog in sidebar order, including projects without chats."""
+        projects, cursors = {}, set()
+        params = {"limit": 100}
+        while True:
+            page = await self.call("project/list", params, timeout=10)
+            for row in page.get("data", []):
+                if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]:
+                    projects.setdefault(row["id"], row)
+            cursor = page.get("nextCursor")
+            if not cursor or cursor in cursors:
+                return list(projects.values())
+            cursors.add(cursor)
+            params = {**params, "cursor": cursor}
+
     async def recent(self, query="", cursor=None, parent=None, limit=50):
         params = {
             "limit": limit,

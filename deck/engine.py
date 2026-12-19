@@ -15,6 +15,7 @@ from .model import (
     compact,
     history_key,
     possibly_active,
+    safe,
     team_instructions,
     title_of,
 )
@@ -34,6 +35,24 @@ ACTIVITY = {
 # This sets concurrency for lead sessions only. Displaying a team is unbounded.
 MAX_HELPERS = 16
 
+ACCESS = {
+    "inherit": "Inherit from Codex",
+    "workspace": "Workspace",
+    "read-only": "Read only",
+    "full": "Full Access",
+}
+
+
+def native_access(response):
+    """Keep named profiles intact, including custom roots and managed restrictions."""
+    approval = response.get("approvalPolicy")
+    profile = (response.get("activePermissionProfile") or {}).get("id")
+    sandbox = response.get("sandbox")
+    if approval is None or not (profile or sandbox):
+        return {}
+    policy = {"permissions": profile} if profile else {"sandboxPolicy": sandbox}
+    return {**policy, "approvalPolicy": approval}
+
 
 class Engine:
     def __init__(
@@ -48,6 +67,10 @@ class Engine:
         self.default_model = default_model or DEFAULT_MODEL
         self.specs = {}
         self.read_only = read_only
+        self.folder_access = {}
+        self.project_defaults = {}
+        self.inherited = {}
+        self.overridden = set()
         self.models = []
         self.online = False
         self.status = "Connecting"
@@ -131,9 +154,13 @@ class Engine:
         self.status = "Connecting"
         try:
             await self.server.connect()
+            self.project_defaults.clear()
+            self.inherited.clear()
+            self.overridden.clear()
             self.configure_models(await visible_models(self.server))
             self.online = True
             self.status = "Connected"
+            self.preview_access(self.board.panes[0])
         except Exception as error:
             self.online = False
             self.status = "Offline · F9 retry"
@@ -571,13 +598,104 @@ class Engine:
         finally:
             self.polling = False
 
+    def preview_access(self, pane):
+        if self.server.process and self.online and not self.read_only:
+            self.schedule(self.read_access(pane.cwd))
+
+    async def read_access(self, cwd):
+        # Display only. The actual thread response supersedes this preview.
+        try:
+            result = await self.server.call("config/read", {"cwd": cwd}, timeout=8)
+            config = result.get("config") or {}
+            self.project_defaults[Path(cwd)] = (
+                config.get("default_permissions") or config.get("sandbox_mode")
+            )
+        except (CodexError, TimeoutError):
+            self.project_defaults.pop(Path(cwd), None)
+
+    def access_mode(self, pane):
+        if self.read_only:
+            return "read-only"
+        return self.folder_access.get(Path(pane.cwd), "inherit")
+
+    def access_label(self, pane):
+        if pane.reference:
+            return "Preview only"
+        if pane.child:
+            return "Access via lead"
+        if pane.external_busy:
+            return "Following external chat"
+        mode = self.access_mode(pane)
+        if mode != "inherit":
+            return "F11 " + ACCESS[mode]
+        policy = self.inherited.get(pane.thread, {})
+        kind = policy.get("permissions") or policy.get("sandboxPolicy", {}).get("type")
+        if not pane.thread:
+            kind = self.project_defaults.get(Path(pane.cwd))
+        name = {
+            "dangerFullAccess": "Full Access",
+            "danger-full-access": "Full Access",
+            ":danger-full-access": "Full Access",
+            "workspaceWrite": "Workspace",
+            "workspace-write": "Workspace",
+            ":workspace": "Workspace",
+            "readOnly": "Read only",
+            "read-only": "Read only",
+            ":read-only": "Read only",
+        }.get(kind, kind)
+        return "F11 Codex · " + compact(safe(name), 28) if name else "F11 Inherit from Codex"
+
+    def set_access(self, pane, mode):
+        if self.read_only:
+            raise CodexError("Access is locked by --read-only.")
+        if mode not in ACCESS:
+            raise CodexError("Choose an access mode with F11.")
+        if not self.alive(pane) or pane.child or pane.reference or pane.external_busy:
+            raise CodexError("Select an independent local chat or its lead.")
+        folder = Path(pane.cwd)
+        if not folder.is_dir():
+            raise CodexError("Project folder unavailable. Check the folder first.")
+        if any(Path(p.cwd) == folder and (p.busy or p.choosing_project) for p in self.board.panes):
+            raise CodexError("Wait for work in this folder to finish before changing access.")
+        if mode == "inherit":
+            self.folder_access.pop(folder, None)
+        else:
+            self.folder_access[folder] = mode
+
+    def session_access(self):
+        # Let Codex resolve the actual project profile when it opens the thread.
+        # A read-only launch is a hard limit, including during initialization.
+        return {"sandbox": "read-only", "approvalPolicy": "never"} if self.read_only else {}
+
+    def remember_access(self, pane, response):
+        for actual in (response.get("cwd"), response["thread"].get("cwd")):
+            if actual and not Path(actual).samefile(pane.cwd):
+                raise CodexError("Codex opened a different folder. Nothing sent.")
+        ident = response["thread"]["id"]
+        if ident not in self.overridden:
+            self.inherited[ident] = native_access(response)
+
+    def turn_access(self, pane):
+        mode = self.access_mode(pane)
+        if mode == "inherit":
+            if pane.thread not in self.overridden:
+                return {}
+            policy = self.inherited.get(pane.thread)
+            if not policy:
+                raise CodexError("Reconnect with F9 to reload Codex permissions. Nothing sent.")
+            return policy
+        if mode == "full":
+            return {"sandboxPolicy": {"type": "dangerFullAccess"}, "approvalPolicy": "never"}
+        if mode == "read-only":
+            return {"sandboxPolicy": {"type": "readOnly"}, "approvalPolicy": "never"}
+        return {"sandboxPolicy": {"type": "workspaceWrite"}, "approvalPolicy": "on-request"}
+
     async def ensure_session(self, pane):
         if pane.owned:
             return
         settings = {
             "model": pane.model or self.default_model or None,
-            "sandbox": "read-only" if self.read_only else "workspace-write",
-            "approvalPolicy": "on-request",
+            **self.session_access(),
         }
         if pane.slot == 0:
             settings["config"] = {"agents.max_threads": MAX_HELPERS, "agents.max_depth": 1}
@@ -604,6 +722,10 @@ class Engine:
                 timeout=100,
             )
         else:
+            if (pane.project_id or pane.project_chosen) and not Path(pane.cwd).is_dir():
+                raise CodexError("That folder is unavailable. Select a different project with F3.")
+            if pane.project_id:
+                settings["projectId"] = pane.project_id
             settings.setdefault("config", {"agents.max_threads": 4, "agents.max_depth": 1})
             response = await self.server.call(
                 "thread/start",
@@ -615,8 +737,14 @@ class Engine:
                 timeout=100,
             )
         thread = response["thread"]
+        if not pane.thread and pane.project_id:
+            if thread.get("projectId") != pane.project_id or (
+                thread.get("cwd") and not Path(thread["cwd"]).samefile(pane.cwd)
+            ):
+                raise CodexError("Codex did not confirm this project. Nothing sent. Recheck F3.")
         if thread.get("canAcceptDirectInput") is False:
             raise CodexError("This is a delegated agent. Send instructions in its lead chat.")
+        self.remember_access(pane, response)
         pane.thread = thread["id"]
         self.bind_usage(pane, thread)
         pane.model = response.get("model") or pane.model
@@ -728,10 +856,17 @@ class Engine:
                 )
             if team:
                 pane.batch += 1
+            # turn/start overrides also affect later turns. Keep the original
+            # server policy until a successful turn has restored it.
+            policy = self.turn_access(pane)
+            override = self.access_mode(pane) != "inherit"
+            if override:
+                self.overridden.add(pane.thread)
             response = await self.server.call(
                 "turn/start",
                 {
                     "threadId": pane.thread,
+                    **policy,
                     "input": [{"type": "text", "text": content, "text_elements": []}],
                     "model": pane.model or self.default_model,
                     "effort": pane.effort or None,
@@ -741,6 +876,8 @@ class Engine:
                 timeout=100,
             )
             turn = response["turn"]
+            if not override:
+                self.overridden.discard(pane.thread)
             if turn["id"] not in pane.finished and pane.turn != turn["id"]:
                 pane.turn = turn["id"]
                 pane.begin_turn(pane.turn)
@@ -792,8 +929,7 @@ class Engine:
                         "cwd": target.cwd,
                         "excludeTurns": True,
                         "model": pane.model or self.default_model,
-                        "sandbox": "read-only" if self.read_only else "workspace-write",
-                        "approvalPolicy": "on-request",
+                        **self.session_access(),
                         "config": {
                             "agents.max_threads": MAX_HELPERS if pane.slot == 0 else 4,
                             "agents.max_depth": 1,
@@ -801,6 +937,7 @@ class Engine:
                     },
                     timeout=100,
                 )
+                self.remember_access(target, info)
                 target.thread = info["thread"]["id"]
                 target.owned = True
                 target.origin = "Deck"

@@ -151,7 +151,8 @@ Screen.short .meta { margin: 0; }
 Screen.short Composer { height: 2; }
 Screen.short #top { height: 1; }
 Screen.short #usage-summary { padding-top: 0; height: 3; }
-Screen.narrow .wide { display: none; }
+Screen.compact-bar .wide, Screen.small-bar #bar-layout, Screen.small-bar #bar-mode { display: none; }
+#top #bar-access { color: #b8ff52; }
 Screen.dense .heading-row { margin-bottom: 0; }
 Screen.dense .meta { display: none; }
 Screen.dense Composer { height: 1; }
@@ -184,7 +185,20 @@ Dialog { align: center middle; background: #040516 70%; }
 .choice .dialog-title { height: auto; }
 #choices { height: auto; max-height: 40vh; }
 .library { height: 85%; }
-#sessions { height: 1fr; }
+#sessions, #projects { height: 1fr; }
+.project-picker { max-width: 100; }
+#project-info { width: 1fr; height: 1; color: #b6c5ee; }
+#web-filter { color: #ff91ea; }
+#clear-pane { width: 14; min-width: 12; margin-right: 1; background: #28274e; color: #c5a4ff; }
+.project-actions { height: 3; align-vertical: middle; }
+.project-hint { width: 1fr; height: 1; color: #acbee6; }
+#other-folder { width: 18; min-width: 14; background: #193646; color: #81eeff; }
+#other-folder:hover, .select-project:hover { background: #343861; }
+.compact-picker .project-picker { height: 94%; max-height: 98%; padding: 0 1; width: 96%; }
+.compact-picker .dialog-title { margin-bottom: 0; }
+.compact-picker .project-sources, .compact-picker .project-actions { height: 1; }
+.compact-picker .project-actions Button { border: none; height: 1; }
+.compact-picker #project-search { height: 1; border: none; }
 .tabs { height: 2; }
 .tabs Button { margin-left: 0; margin-right: 1; }
 #result-info { height: 1; color: #b6c5ee; margin: 0 0 1 0; }

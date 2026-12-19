@@ -323,12 +323,19 @@ class PaneState:
     batch: int = 0
     usage: Usage | None = None
     usage_path: str = ""
+    project_id: str = ""
+    project_name: str = ""
+    project_chosen: bool = False
+    choosing_project: bool = False
     usage_live: bool = False
     last_usage_check: float = 0
 
     @property
     def available(self):
-        return not (self.thread or self.pending or self.draft or self.reference)
+        return not (
+            self.thread or self.pending or self.draft or self.reference
+            or self.project_chosen or self.choosing_project
+        )
 
     @property
     def busy(self):
@@ -510,7 +517,7 @@ class Board:
             or (
                 p.child
                 and p.parent == self.panes[0].thread
-                and not p.busy
+                and not p.busy and not p.choosing_project
                 and not p.questions
                 and not p.draft
                 and p.status in {"Done", "Stopped", "Failed"}

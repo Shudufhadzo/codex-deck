@@ -14,6 +14,16 @@
     codex-deck --models
     codex-deck --model gpt-6.3-astra --effort high
 
+## Choose a project for a new chat
+
+Press **Ctrl+N** to start another chat or **F3** in a fresh pane. You can also click the project label above an empty editor. If you type your message first, Deck opens the picker before sending it. Search by name or path and select the correct folder. **Enter** confirms the highlighted choice. **Esc** leaves your current conversation and unsent message in place.
+
+Deck requests the saved projects from the local Codex app server each time. A matching current project appears first. A project with several folders has an entry for each one. The first message starts a thread with the saved project ID and selected working folder. Each pane has its own choice. An empty pane with a chosen project is reserved for you. Use **Ctrl+N → Clear pane** to free it. Changing the project of a resumed thread is intentionally unavailable.
+
+**Use folder only** starts in the current folder without requesting project membership. **Other folder** or **/cd** with a path works even when the runtime has no saved project catalog. Use **/project** to reopen the picker.
+
+**ChatGPT links** open web-only projects in ChatGPT, where their files and instructions are available. No message is sent and the Deck draft stays in place. To save or refresh a shortcut, enable the optional browser reader below and click its toolbar button on the ChatGPT project home page. The F3 badge confirms the shortcut. Deck stores only the project title and path under `web-projects` in its local data directory. These shortcuts remain on this computer across sign-ins. Remove the matching shortcut file to forget it.
+
 ## Model availability
 
 On Windows and macOS, Deck compares the versions of the standalone CLI and the installed Codex desktop runtime. The newer available client provides the app server. If the two versions match, Deck keeps using the standalone CLI. No global CLI settings or login files are changed.
@@ -35,7 +45,7 @@ The default grid keeps four panes beside a vertical **Details** column. It grows
 | 10–12 | 4×3 |
 | 13–16 | 4×4 |
 
-Larger teams follow the same pattern. Extra slots are ready to use. Clear unneeded sessions with **Ctrl+N** to collapse empty trailing rows or columns. Columns switches to a grid above four panes.
+Larger teams follow the same pattern. Extra slots are ready to use. Clear unneeded sessions with **Ctrl+N → Clear pane** to collapse empty trailing rows or columns. Columns switches to a grid above four panes.
 
 Click **Codex 1** or **Expand** in any header to enlarge that chat on the left. Other agents stay interactive in a scrollable stack on the right. Drag the bright right edge of the large pane to resize the split. Deck remembers the width. Click another title to switch, or click **Restore** to return to the grid. **Ctrl+E** and **/expand** toggle the selected pane. Choose **F4 → Lead** to start with the lead expanded.
 
@@ -75,7 +85,7 @@ Use Solo for independent jobs. Each has its own composer, conversation, model an
 | Alt+Enter | Add a line in terminals that support it |
 | F1 | Open help |
 | F2 | Search Desktop and CLI sessions, ChatGPT copies or Codex Cloud |
-| F3 | Set the current directory for an empty pane |
+| F3 | Choose a saved project or another folder for a new chat |
 | F4 | Grid, wide lead, four columns or single pane |
 | F5 | Compact commands, full command details and output, or quiet messages |
 | F6 | Auto, Solo or Live |
@@ -85,6 +95,7 @@ Use Solo for independent jobs. Each has its own composer, conversation, model an
 | Ctrl+E | Expand or restore the selected conversation |
 | Ctrl+R | Review pending questions in the selected conversation |
 | F10 | Zoom the selected pane |
+| F11 | Choose access for the selected project folder |
 | F12 | Hide or show Details |
 | Ctrl+N | Start fresh in a pane. Saved history stays available |
 | Ctrl+Q | Exit. Running work and unsent drafts prompt for confirmation |
@@ -123,6 +134,17 @@ The extension requests temporary access to the selected tab, permission to read 
 
 ## Data and permissions
 
-Codex Deck runs a local Codex app server. New chats use workspace-write with on-request approvals. Use --read-only for review. On Windows, Deck prefers native isolation for its own server. It does not change the global Codex configuration or copy credentials. The client asks before accepting command, file or permission requests and does not enable global auto-approval. Other client-specific tools may be unavailable.
+**Inherit from Codex** is the default. Deck lets the [local Codex app server](https://developers.openai.com/codex/app-server/) resolve permissions and approvals for new, resumed and forked chats. The bottom bar previews the selected folder's configuration and shows the returned profile when the chat opens. Settings available only inside another client or on the ChatGPT website cannot be imported. Use **F9** while idle to reconnect after changing Codex settings.
+
+Choose the project with **F3**, then press **F11** or type **/access**. A manual choice applies from the next turn to local chats in that exact folder until you close Deck or change it again. Other folders keep their own settings. Finish running turns in the folder first.
+
+| Mode | What it does |
+| --- | --- |
+| Inherit from Codex | Restore the profile and approval rules supplied by Codex. These may already allow Full Access. |
+| Workspace | Allow workspace edits and ask when a command needs more access. |
+| Read only | Request a read-only sandbox without escalation. Launching with `--read-only` locks this mode. |
+| Full Access | Confirm once to allow commands without routine approvals, network access and file changes outside the project. Use only in trusted folders. |
+
+You can also use **/access inherit**, **/access workspace**, **/access read-only** or **/access full**. Managed policies still apply. Deck sends the choice to Codex and leaves any remaining approval requests and follow-up questions for you to answer. Deck does not edit global Codex settings or copy credentials.
 
 Your user data lives under **%LOCALAPPDATA%\CodexDeck\data** on Windows or **~/Library/Application Support/CodexDeck/data** on macOS. Settings are in prefs.json. Short previews, imported exports and selected browser copies are local plain text under previews.json, chats.json and follow respectively. Close Deck and remove the corresponding copies if you no longer want them on disk. They are excluded from the distribution. Actual Codex messages and model traffic use your existing Codex account.

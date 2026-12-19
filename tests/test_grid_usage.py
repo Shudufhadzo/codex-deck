@@ -277,6 +277,8 @@ class DetailsTests(unittest.IsolatedAsyncioTestCase):
                 "backspace",
                 "ctrl+n",
             )
+            await pilot.pause()
+            self.assertTrue(await pilot.click("#clear-pane"))
             await pilot.pause(0.2)
             self.assertEqual(len(app.panels), 4)
             self.assertEqual(app.details.agents.option_count, 4)

@@ -20,7 +20,13 @@ codex-deck
 
 For a one-off run, use `npx codex-deck-cli@latest`. If you want the current GitHub source instead, install Git and run `npm i -g Shudufhadzo/codex-deck`.
 
-If you received the packaged ZIP, extract it once and keep the `.tgz` compressed. In the extracted folder, run `npm i -g ./codex-deck-cli-1.4.0.tgz`.
+If you received the packaged ZIP, extract it once and keep the `.tgz` compressed. In the extracted folder, run `npm i -g ./codex-deck-cli-1.6.0.tgz`.
+
+## Choose a project
+
+Press **F3** in an empty pane or **Ctrl+N** to start another chat. Search by project name or folder and check the path. If you type first, Deck asks where to send that first message. Press **Esc** to keep your draft.
+
+Deck inherits the local Codex permissions for that project. Check the bottom bar or use **F11** or **/access** to choose a different mode for this folder until Deck closes. **Full Access** allows commands without routine approval, network access and changes outside the project. Use it only in folders you trust.
 
 ## Update Codex Deck
 

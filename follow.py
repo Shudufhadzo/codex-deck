@@ -11,13 +11,16 @@ import time
 import uuid
 from pathlib import Path
 
-from deck.library import home_dir, write_file
+from deck.library import home_dir, save_web_project, write_file
 
 EXTENSION_ID = "cbgljghabdeppplhmncpniamoghmkjmf"
 HOST = "local.codex_deck.follow"
 
 
 def save(page):
+    if "projectPath" in page:
+        save_web_project(page.get("title"), page["projectPath"])
+        return
     ident = str(uuid.UUID(page["id"]))
     if ident != page["id"] or not isinstance(page.get("messages"), list):
         raise ValueError("Expected an ordinary ChatGPT conversation")

@@ -13,11 +13,11 @@ from textual.binding import Binding
 from textual.containers import Container, Horizontal
 from textual.widgets import Button, Static, TextArea
 
-from .engine import Engine
+from .engine import ACCESS, Engine
 from .library import chat_rows, chatgpt_link, import_chats, read_file, write_file
 from .model import DEFAULT_EFFORT, compact, grid_shape, safe
 from .rpc import CodexError
-from .views import Ask, Choose, Composer, Details, ModelPicker, Panel, Sessions
+from .views import Ask, Choose, Composer, Details, ModelPicker, Panel, ProjectPicker, Sessions
 
 LAYOUTS = {
     "grid": "Grid    ·  Grow with the team",
@@ -42,10 +42,11 @@ Click a question or use Ctrl+R to review and answer. Esc keeps it pending.
 F12 shows or hides Details. Counts are cumulative per conversation.
 Cached input and reasoning are subsets. A dash means no count is available.
 Enter sends. Alt+Enter adds a line. Paste multi-line prompts directly.
-F2 opens saved sessions. F3 sets the project for a new chat.
+F2 opens saved sessions. F3 selects a project before your first message.
 F4 changes layout. F5 changes command detail. F6 changes how panes fill.
 F7 selects model and reasoning together. F8 stops a turn. F9 reconnects. F10 zooms.
-Ctrl+N clears the pane without deleting history. Ctrl+Q exits.
+F11 or /access selects permissions for this folder until Deck closes.
+Ctrl+N starts a new chat in a project. Esc keeps the current chat. Ctrl+Q exits.
 
 In Auto, ask pane 1 to solve a task. A simple request stays in one pane.
 Use /team for three helpers or /team 5 followed by a task for five.
@@ -65,12 +66,13 @@ Use Page Up or the wheel to read back. New text returns that pane to the end.
 Thinking and typing show live activity. Summaries appear when Codex shares them."""
 BAR = [
     ("sessions", "F2 Sessions"),
-    ("folder", "F3 Folder"),
+    ("folder", "F3 Projects"),
     ("layout", "F4 Layout"),
     ("commands", "F5 Output"),
     ("mode", "F6 Mode"),
     ("model", "F7 Model"),
     ("zoom", "F10 Zoom"),
+    ("access", "F11 Access"),
     ("details", "F12 Details"),
 ]
 YES_NO = [(True, "Continue"), (False, "Cancel")]
@@ -92,6 +94,7 @@ class Deck(App):
             ("f8", "stop"),
             ("f9", "reconnect"),
             ("f10", "zoom"),
+            ("f11", "access"),
             ("f12", "details"),
             ("ctrl+e", "expand"),
             ("ctrl+r", "answer"),
@@ -131,6 +134,7 @@ class Deck(App):
             self.output_mode = "compact"
         self.startup = sessions, latest, chats
         self.offline = offline
+        self.offer_projects = not offline
         self.engine.board.ensure_capacity(len(sessions))
         self.panels = [Panel(p.slot) for p in self.engine.board.panes]
         self.show_details = prefs.get("details", True)
@@ -151,8 +155,9 @@ class Deck(App):
     def compose(self):
         with Horizontal(id="top"):
             yield self.brand
-            for i, (action, label) in enumerate(BAR):
-                yield Button(label, id="bar-" + action, classes="wide" if i in (1, 5, 6, 7) else "")
+            for action, label in BAR:
+                wide = action in {"commands", "model", "zoom", "details"}
+                yield Button(label, id="bar-" + action, classes="wide" if wide else "")
         with Horizontal(id="workspace"):
             yield self.grid
             yield self.details
@@ -237,6 +242,8 @@ class Deck(App):
     def arrange(self, size=None):
         width, height = size or self.size
         narrow = width < 116
+        self.root_screen.set_class(width < 132, "compact-bar")
+        self.root_screen.set_class(width < 82, "small-bar")
         self.root_screen.set_class(narrow, "narrow")
         self.root_screen.set_class(height < 23, "tight")
         self.details.display = self.show_details and width >= 72 and height >= 18
@@ -296,7 +303,7 @@ class Deck(App):
         brief = f"  CODEX DECK   /   {e.board.mode.upper()}   ·   {e.status}"
         if e.read_only:
             brief += "   ·   Read only"
-        if self.size.width < 151:
+        if self.size.width < 166:
             state = "●" if e.online else ("…" if e.status == "Connecting" else "F9")
             brief = f"DECK  {e.board.mode.upper()} {state}" + (" RO" if e.read_only else "")
         if self.banner != brief:
@@ -317,12 +324,14 @@ class Deck(App):
                 (self.grid.styles.grid_size_columns, self.grid.styles.grid_size_rows),
             )
         keys = f"Alt+1–{min(9, len(self.panels))}"
+        current = e.board.panes[self.selected]
+        access = e.access_label(current)
         footer = (
-            f"{keys} Pane   Ctrl+E Expand   Ctrl+R Answer   F12 Details"
+            f"{access}   {keys} Pane   Ctrl+E Expand   Ctrl+R Answer"
             "   Ctrl+N New   F8 Stop   F1 Help   Ctrl+Q Quit"
         )
-        if self.size.width < 114:
-            footer = f"{keys} Pane   Ctrl+E Expand   Ctrl+R Answer   F1 Help   Ctrl+Q Quit"
+        if self.size.width < 128:
+            footer = f"{access}   {keys} Pane   Ctrl+E Expand   Ctrl+R Answer   F1 Help   Ctrl+Q Quit"
         if getattr(self, "_last_footer", "") != footer:
             self._last_footer = footer
             self.bottom.update(footer)
@@ -488,6 +497,119 @@ class Deck(App):
                 self.copy_to_clipboard(text)
                 await self.open_original(pane)
 
+    async def select_project(self, pane, *, new=False, path="", sending=False):
+        engine = self.engine
+        if pane.busy or pane.choosing_project:
+            raise CodexError("Wait for this pane to finish before choosing a new project.")
+        if not new and (pane.thread or pane.reference):
+            raise CodexError("Use Ctrl+N to choose a project for a new chat.")
+        pane.choosing_project = True
+        try:
+            if new and pane.draft and not await self.dialog(
+                Ask("New session", "Discard this unsent draft?", choices=YES_NO)
+            ):
+                return False
+            choice = None
+            if not path:
+                choice = await self.dialog(ProjectPicker(engine, pane, sending, new))
+                if not choice:
+                    return False
+                if choice == "clear":
+                    if new and engine.alive(pane) and not pane.busy:
+                        if pane.reference:
+                            engine.dismissed.add(pane.reference)
+                        engine.board.empty(pane.slot)
+                        self.sync_panels()
+                    return False
+                if choice == "manual":
+                    path = await self.dialog(Ask("Project folder", "Working folder", pane.cwd))
+                    if not path or not path.strip():
+                        return False
+                    choice = None
+                elif choice.url:
+                    if not await asyncio.to_thread(webbrowser.open, choice.url):
+                        self.notice(choice.url)
+                    else:
+                        self.notice("Start the chat in ChatGPT. Your Deck pane is unchanged.")
+                    return False
+            if choice:
+                folder = Path(choice.path)
+            else:
+                path = Path(os.path.expandvars(path.strip().strip('"'))).expanduser()
+                folder = (Path(pane.cwd) / path).resolve()
+            if not await asyncio.to_thread(folder.is_dir):
+                raise CodexError("Folder unavailable. Use F3 to choose a different project.")
+            if not engine.alive(pane) or pane.busy or (not new and (pane.thread or pane.reference)):
+                raise CodexError("The pane changed. Choose the project again.")
+            target = pane
+            if new:
+                if pane.reference:
+                    engine.dismissed.add(pane.reference)
+                target = engine.board.empty(pane.slot, trim=False)
+            target.cwd = str(folder)
+            target.project_id = choice.ident if choice else ""
+            target.project_name = choice.name if target.project_id else ""
+            target.project_chosen = True
+            target.change()
+            engine.preview_access(target)
+            if new:
+                engine.board.trim()
+                self.sync_panels()
+            self.paint()
+            return True
+        finally:
+            pane.choosing_project = False
+
+    @work(exit_on_error=False)
+    async def first_message(self, pane, text):
+        try:
+            if await self.select_project(pane, sending=True):
+                if self.panels[pane.slot].editor.text == text:
+                    await self.dispatch(pane, text)
+        except Exception as exc:
+            self.notice(str(exc))
+        finally:
+            self.sending.discard(pane.slot)
+            if self.is_running and self.selected == pane.slot and len(self.screen_stack) == 1:
+                self.action_pane(pane.slot)
+
+    async def choose_access(self, pane, arg):
+        engine = self.engine
+        if engine.read_only:
+            raise CodexError("Access is locked by --read-only.")
+        if pane.child or pane.reference or pane.external_busy:
+            raise CodexError("Choose the lead or an independent local chat.")
+        folder = pane.cwd
+        current = engine.access_mode(pane)
+        mode = arg.lower() or await self.dialog(
+            Choose(
+                f"Access for this folder until Deck closes\n{safe(folder)}",
+                [
+                    ("inherit", "Inherit from Codex  ·  Use project permissions"),
+                    ("workspace", "Workspace  ·  Ask before going beyond the workspace"),
+                    ("read-only", "Read only  ·  No writes or escalation"),
+                    ("full", "Full Access  ·  Unrestricted commands and network"),
+                ],
+                list(ACCESS).index(current),
+            )
+        )
+        if not mode or mode == current:
+            return
+        if mode == "full" and not await self.dialog(
+            Ask(
+                "Enable Full Access?",
+                f"All local chats in this folder can run commands without approval, "
+                f"change files outside the project and use the network until Deck closes.\n\n"
+                f"{safe(folder)}\n\nUse F11 to change access again.",
+                choices=[(True, "Enable Full Access"), (False, "Cancel")],
+            )
+        ):
+            return
+        if pane.cwd != folder or engine.access_mode(pane) != current:
+            raise CodexError("The project or access changed. Check F11 again.")
+        engine.set_access(pane, mode)
+        self.notice(f"{ACCESS[mode]} · Applies from the next turn in this folder.")
+
     async def perform_menu(self, action, slot, arg=""):
         e = self.engine
         board = e.board
@@ -558,30 +680,11 @@ class Deck(App):
             if row and e.alive(pane):
                 await e.pick(slot, row)
         elif action == "new":
-            if pane.busy:
-                raise CodexError("This pane is working. Use F8 to interrupt its turn first.")
-            if pane.draft and not await self.dialog(
-                Ask("New session", "Discard this unsent draft?", choices=YES_NO)
-            ):
-                return
-            if e.alive(pane):
-                if pane.reference:
-                    e.dismissed.add(pane.reference)
-                board.empty(slot)
-                self.sync_panels()
-        elif action in ("folder", "cd"):
-            if pane.thread or pane.reference or pane.pending:
-                raise CodexError("Start a fresh pane with Ctrl+N before changing project.")
-            path = arg or await self.dialog(
-                Ask("Project folder", "Choose the working folder for this pane.", pane.cwd)
-            )
-            if path and e.alive(pane) and not (pane.thread or pane.reference or pane.pending):
-                path = Path(os.path.expandvars(path.strip().strip('"'))).expanduser()
-                folder = (Path(pane.cwd) / path).resolve()
-                if not folder.is_dir():
-                    raise ValueError("Folder not found.")
-                pane.cwd = str(folder)
-                pane.change()
+            await self.select_project(pane, new=True)
+        elif action in ("folder", "project", "cd"):
+            await self.select_project(pane, path=arg)
+        elif action == "access":
+            await self.choose_access(pane, arg)
         elif action in ("model", "effort"):
             if pane.child or pane.reference:
                 raise CodexError("Select the lead or an independent chat first.")
@@ -660,6 +763,7 @@ class Deck(App):
         if text.startswith("/") and command not in ("/team", "/fork"):
             if command[1:].lower() not in set(MENUS) | {
                 "folder",
+                "project",
                 "zoom",
                 "expand",
                 "answer",
@@ -668,6 +772,7 @@ class Deck(App):
                 "sessions",
                 "new",
                 "cd",
+                "access",
                 "model",
                 "effort",
                 "more",
@@ -687,7 +792,13 @@ class Deck(App):
             self.menu(command[1:].lower(), slot, arg.strip())
             return
         self.sending.add(slot)
-        self.engine.schedule(self.dispatch(pane, text))
+        if (
+            self.offer_projects and self.engine.online and command != "/fork"
+            and not (pane.thread or pane.reference or pane.project_chosen)
+        ):
+            self.first_message(pane, text)
+        else:
+            self.engine.schedule(self.dispatch(pane, text))
 
     async def dispatch(self, pane, text):
         slot, editor = pane.slot, self.panels[pane.slot].editor
