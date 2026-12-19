@@ -65,7 +65,7 @@ def inspect_package(archive):
     }
     expected.update(
         "deck/" + name + ".py"
-        for name in ("__init__", "app", "engine", "library", "model", "rpc", "usage", "views")
+        for name in ("__init__", "app", "engine", "library", "model", "rpc", "updates", "usage", "views")
     )
     hashes = {}
     with tarfile.open(archive, "r:gz") as tar:

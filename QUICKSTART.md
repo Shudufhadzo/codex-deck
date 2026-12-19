@@ -20,7 +20,7 @@ codex-deck
 
 For a one-off run, use `npx codex-deck-cli@latest`. If you want the current GitHub source instead, install Git and run `npm i -g Shudufhadzo/codex-deck`.
 
-If you received the packaged ZIP, extract it once and keep the `.tgz` compressed. In the extracted folder, run `npm i -g ./codex-deck-cli-1.6.0.tgz`.
+If you received the packaged ZIP, extract it once and keep the `.tgz` compressed. In the extracted folder, run `npm i -g ./codex-deck-cli-1.7.0.tgz`.
 
 ## Choose a project
 
@@ -30,7 +30,11 @@ Deck inherits the local Codex permissions for that project. Check the bottom bar
 
 ## Update Codex Deck
 
-GitHub pushes and npm releases are separate. To install the latest published version, run
+From version 1.7.0, Deck checks npm on startup and every six hours while open. Only a newer stable release on npm triggers the update prompt. Choose **Update on exit**, review the command and confirm. Quit with **Ctrl+Q** when ready. The update runs after Deck closes. Choose **Later** to dismiss this version until the next launch. Use **/update** to check again or cancel a scheduled update.
+
+Run `codex-deck --check-update` to check without opening the interface. If Deck cannot verify a global npm installation, it shows the command for you to run manually. Set `CODEX_DECK_NO_UPDATE_CHECK=1` to disable automatic checks.
+
+Older versions need a one-time manual upgrade after 1.7.0 reaches npm. To install the latest published version, run
 
 ```sh
 npm i -g codex-deck-cli@latest

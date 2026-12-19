@@ -11,8 +11,15 @@
     codex-deck --mode live
     codex-deck --chats
     codex-deck --check
+    codex-deck --check-update
     codex-deck --models
     codex-deck --model gpt-6.3-astra --effort high
+
+## Update notifications
+
+Deck checks the public npm registry for the `latest` version of `codex-deck-cli` at startup and every six hours. The request carries no project paths, chat content or Codex credentials. Offline checks fail quietly. Set `CODEX_DECK_NO_UPDATE_CHECK=1` to disable background checks. Use **/update** or `codex-deck --check-update` for a manual check.
+
+When a newer stable version is published, **Update on exit** shows the exact npm command. Confirm to install that version when you quit with **Ctrl+Q**. **Cancel update** removes the pending installation. **Later** hides this version for the rest of the session. The updater verifies the global installation before replacing it and checks the version afterward. If it cannot identify a matching global installation, **How to update** displays the manual command. A GitHub push alone will never trigger an update.
 
 ## Choose a project for a new chat
 

@@ -20,13 +20,18 @@ async function main(args) {
         '\nUsage: codex-deck [project] [options]\n' +
         '  --setup    Prepare Python and test the bundled interface\n' +
         '  --check    Check your existing Codex sign-in and model catalog\n' +
+        '  --check-update  Look for a newer Codex Deck version\n' +
         '  --version  Print the installed version\n' +
         'Run codex-deck --setup, then codex-deck --help for all options.',
     );
     return;
   }
   const script = path.resolve(__dirname, '..', 'launch.py');
-  const child = spawn(python, [...flags, script, ...args], { stdio: 'inherit', shell: false });
+  const child = spawn(python, [...flags, script, ...args], {
+    stdio: 'inherit',
+    shell: false,
+    env: { ...process.env, CODEX_DECK_NODE: process.execPath },
+  });
   // The terminal already sends Ctrl+C to its foreground process group.
   // Let the TUI unwind and restore the terminal before exiting Node.
   const interrupt = () => {};

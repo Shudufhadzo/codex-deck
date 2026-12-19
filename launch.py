@@ -2,13 +2,14 @@
 
 import argparse
 import asyncio
+import subprocess
 import sys
 from pathlib import Path
 
 # npm uses isolated mode, which removes both the project and site packages.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vendor"))
-from deck import __version__
+from deck import __version__, updates
 from deck.app import LAYOUTS, MODES, VIEWS, Deck
 from deck.library import chat_rows, import_chats
 from deck.model import DEFAULT_EFFORT, ModelSpec
@@ -91,12 +92,17 @@ def main():
         "--models", action="store_true", help="show the selected CLI and all models available in F7"
     )
     parser.add_argument("--version", action="version", version="Codex Deck " + __version__)
+    parser.add_argument(
+        "--check-update", action="store_true", help="check npm for a newer Deck version"
+    )
     args = parser.parse_args()
     project = args.project.expanduser().resolve()
     if not project.is_dir():
         parser.error("Choose a valid project folder.")
     try:
-        if args.setup:
+        if args.check_update:
+            updates.report()
+        elif args.setup:
             print(f"Codex Deck {__version__} is ready with Python {sys.version.split()[0]}.")
             print("Run codex-deck --check to verify your Codex connection.")
         elif args.connect_browser or args.disconnect_browser:
@@ -111,7 +117,7 @@ def main():
         elif args.check or args.models:
             asyncio.run(check(models_only=args.models))
         else:
-            Deck(
+            release = Deck(
                 str(project),
                 layout=args.layout,
                 mode=args.mode,
@@ -123,6 +129,11 @@ def main():
                 read_only=args.read_only,
                 chats=args.chats,
             ).run()
+            if isinstance(release, updates.Release):
+                try:
+                    updates.install(release)
+                except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+                    parser.exit(1, f"Update failed. {exc}\nCheck with codex-deck --check-update.\n")
     except (RuntimeError, ValueError, OSError) as exc:
         parser.exit(1, f"Codex Deck: {exc}\n")
 

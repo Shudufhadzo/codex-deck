@@ -140,6 +140,24 @@ Composer:focus {
     border-left: thick #b8ff52;
 }
 Composer > .text-area--cursor { color: #080c1f; background: #34ffc2; }
+#update-bar {
+    height: 1;
+    padding: 0 1;
+    background: #213b4a;
+    color: #baff70;
+}
+#update-message { width: 1fr; height: 1; }
+#update-bar Button {
+    height: 1;
+    min-width: 7;
+    width: auto;
+    margin-left: 1;
+    padding: 0 1;
+    border: none;
+    background: #182145;
+    color: #81eeff;
+}
+#update-bar Button:hover, #update-bar Button:focus { background: #403267; color: #f3ff8e; }
 #bottom {
     height: 1;
     padding: 0 2;

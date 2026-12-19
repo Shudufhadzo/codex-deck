@@ -13,6 +13,7 @@ from textual.binding import Binding
 from textual.containers import Container, Horizontal
 from textual.widgets import Button, Static, TextArea
 
+from . import __version__, updates
 from .engine import ACCESS, Engine
 from .library import chat_rows, chatgpt_link, import_chats, read_file, write_file
 from .model import DEFAULT_EFFORT, compact, grid_shape, safe
@@ -46,6 +47,7 @@ F2 opens saved sessions. F3 selects a project before your first message.
 F4 changes layout. F5 changes command detail. F6 changes how panes fill.
 F7 selects model and reasoning together. F8 stops a turn. F9 reconnects. F10 zooms.
 F11 or /access selects permissions for this folder until Deck closes.
+/update checks for a newer version or reviews an update scheduled for exit.
 Ctrl+N starts a new chat in a project. Esc keeps the current chat. Ctrl+Q exits.
 
 In Auto, ask pane 1 to solve a task. A simple request stays in one pane.
@@ -151,6 +153,18 @@ class Deck(App):
         self.dialog_lock = asyncio.Lock()
         self.sending = set()
         self.banner = ""
+        self.update_offer = None
+        self.update_on_exit = None
+        self.update_deferred = ""
+        self.checking_updates = False
+        self.can_update = False
+        self.update_bar = Horizontal(
+            Static("", id="update-message", markup=False),
+            Button("Update on exit", id="update-install"),
+            Button("Later", id="update-later"),
+            id="update-bar",
+        )
+        self.update_bar.display = False
 
     def compose(self):
         with Horizontal(id="top"):
@@ -161,6 +175,7 @@ class Deck(App):
         with Horizontal(id="workspace"):
             yield self.grid
             yield self.details
+        yield self.update_bar
         yield self.bottom
 
     def on_mount(self):
@@ -171,8 +186,107 @@ class Deck(App):
         self.set_interval(0.12, self.paint)
         if not self.offline:
             self.engine.schedule(self.begin())
+            if os.environ.get("CODEX_DECK_NO_UPDATE_CHECK") != "1":
+                self.check_updates()
+                self.set_interval(updates.CHECK_INTERVAL, self.check_updates)
             self.set_interval(3, self.poll_board)
             self.set_interval(3, self.poll_browser)
+
+    @work(exit_on_error=False)
+    async def check_updates(self, manual=False):
+        if self.checking_updates:
+            if manual:
+                self.notice("Checking for updates…")
+            return
+        if self.update_on_exit:
+            if manual and await self.dialog(Ask(
+                "Update scheduled", f"Install {self.update_on_exit.version} when Deck exits.",
+                choices=[(True, "Cancel update"), (False, "Keep scheduled")],
+            )):
+                self.defer_update()
+            return
+        self.checking_updates = True
+        try:
+            if manual:
+                self.notice("Checking npm…")
+            release = await asyncio.to_thread(updates.check)
+            if not updates.newer(release):
+                if release and not self.update_on_exit:
+                    self.update_bar.display = False
+                if manual:
+                    self.notice(
+                        f"Codex Deck {__version__} is up to date." if release
+                        else "Could not check npm. Try again later."
+                    )
+                return
+            if not manual and release.version == self.update_deferred:
+                return
+            can_update = await asyncio.to_thread(updates.global_install)
+            if self.update_on_exit or (not manual and release.version == self.update_deferred):
+                return
+            self.update_offer = release
+            self.can_update = can_update
+            self.render_update()
+            if manual:
+                await self.review_update()
+        except (OSError, RuntimeError, ValueError):
+            if manual:
+                self.notice("Could not check for updates. Try again later.")
+        finally:
+            self.checking_updates = False
+
+    def render_update(self):
+        release = self.update_offer
+        bar = self.update_bar
+        scheduled = bool(self.update_on_exit)
+        label = f"Deck {release.version} from npm"
+        text = f"{label} on exit" if scheduled else f"{label} available · Installed {__version__}"
+        bar.query_one("#update-message", Static).update(text)
+        install = bar.query_one("#update-install", Button)
+        install.display = not scheduled
+        install.label = "Update on exit" if self.can_update else "How to update"
+        bar.query_one("#update-later", Button).label = "Cancel update" if scheduled else "Later"
+        bar.display = True
+
+    def defer_update(self):
+        self.update_deferred = self.update_offer.version
+        self.update_on_exit = None
+        self.update_bar.display = False
+
+    async def review_update(self):
+        release = self.update_offer
+        title = f"Codex Deck {__version__} → {release.version}  ·  npm"
+        if self.can_update:
+            accepted = await self.dialog(Ask(
+                title,
+                "Update this global npm installation when you quit with Ctrl+Q? "
+                "Current chats stay open until you quit.\n\n" + release.command,
+                choices=[(True, "Update on exit"), (False, "Later")],
+            ))
+            if self.update_offer == release:
+                if accepted:
+                    self.update_on_exit = release
+                    self.render_update()
+                else:
+                    self.defer_update()
+        else:
+            await self.dialog(Ask(
+                title, "To install this version globally, run in a terminal after quitting Deck."
+                "\n\n" + release.command, choices=[(False, "Close")],
+            ))
+
+    @on(Button.Pressed, "#update-install")
+    @work(exit_on_error=False)
+    async def update_clicked(self):
+        try:
+            await self.review_update()
+        finally:
+            self.action_pane(self.selected)
+
+    @on(Button.Pressed, "#update-later")
+    def later_clicked(self):
+        self.defer_update()
+        self.action_pane(self.selected)
 
     def poll_browser(self):
         if not self.engine.checking_browser:
@@ -721,6 +835,8 @@ class Deck(App):
             await e.stop(pane)
         elif action == "reconnect":
             await e.reconnect()
+        elif action == "update":
+            self.check_updates(manual=True)
         elif action == "latest":
             await e.load_live(manual=True)
         elif action == "chats":
@@ -749,7 +865,7 @@ class Deck(App):
                     choices=[(True, "Quit"), (False, "Stay")],
                 )
             ):
-                self.exit()
+                self.exit(self.update_on_exit)
         else:
             raise ValueError("Unknown command. Press F1 for help.")
 
@@ -778,6 +894,7 @@ class Deck(App):
                 "more",
                 "stop",
                 "reconnect",
+                "update",
                 "latest",
                 "chats",
                 "name",

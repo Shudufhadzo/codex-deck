@@ -13,7 +13,9 @@ npm i -g codex-deck-cli
 codex-deck
 ```
 
-To update an existing installation, run `npm i -g codex-deck-cli@latest` and reopen Deck. To try it once without installing globally, run `npx codex-deck-cli@latest`. The npm package is **codex-deck-cli** and the command is **codex-deck**. The shorter npm package name `codex-deck` belongs to another project.
+Starting with 1.7.0, Deck checks npm in the background when it opens and every six hours. When a newer version is available, choose **Update on exit** to review the npm command and confirm, or **Later** to keep working. Quit with **Ctrl+Q** to install a scheduled update, then reopen Deck. Type **/update** to check manually or cancel a scheduled update.
+
+For older installations, run `npm i -g codex-deck-cli@latest` once 1.7.0 or later is available on npm. To try it without installing globally, run `npx codex-deck-cli@latest`. The npm package is **codex-deck-cli** and the command is **codex-deck**. The shorter npm package name `codex-deck` belongs to another project.
 
 New to [Codex](https://github.com/openai/codex)? Run `npm i -g @openai/codex` and `codex login` first. Start Deck from the folder you want to work in. A Git repository is optional.
 
