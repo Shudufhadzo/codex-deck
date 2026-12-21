@@ -1,9 +1,10 @@
 'use strict';
 
-// The npm package contains pure-Python UI dependencies, never an interpreter
-// from the build machine. Bootstrap only on a user's first launch if needed.
+// npm prepares the runtime at install time. If install scripts were disabled,
+// the launcher performs exactly the same setup on first use.
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { createRequire } = require('node:module');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -14,6 +15,40 @@ const probe = [
   'assert sys.implementation.name == "cpython" and (3, 11) <= sys.version_info < (4, 0)',
   'print(json.dumps(sys.executable))',
 ].join('; ');
+
+// Resolve npm's platform alias from @openai/codex's own package. This handles
+// nested and hoisted installs as well as npx without invoking any shell shim.
+function bundledCodex(platform = process.platform, arch = process.arch, resolve = require.resolve) {
+  const cpu = { x64: 'x86_64', arm64: 'aarch64' }[arch];
+  const os = { darwin: 'apple-darwin', win32: 'pc-windows-msvc', linux: 'unknown-linux-musl' }[platform];
+  if (!cpu || !os) return null;
+  const target = '@openai/codex-' + platform + '-' + arch;
+  let manifest;
+  try {
+    manifest = resolve('@openai/codex/package.json');
+  } catch {
+    return null;
+  }
+  const roots = [path.dirname(manifest)];
+  try {
+    roots.unshift(path.dirname(createRequire(manifest).resolve(target + '/package.json')));
+  } catch {
+    // Older CLI packages shipped their own vendor directory.
+  }
+  for (const root of roots) {
+    for (const folder of ['bin', 'codex']) {
+      const file = path.join(
+        root, 'vendor', cpu + '-' + os, folder, platform === 'win32' ? 'codex.exe' : 'codex',
+      );
+      if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+    }
+  }
+  return null;
+}
+
+const missingCodex =
+  'The npm installation is missing its Codex runtime. ' +
+  'Run npm install -g --include=optional codex-deck-cli to repair it.';
 
 function executable(python, args = []) {
   if (!path.isAbsolute(python) || !fs.existsSync(python)) return null;
@@ -46,6 +81,9 @@ function candidates(platform, search, cwd) {
   for (const entry of search.split(paths.delimiter)) {
     const dir = entry.replace(/^"(.*)"$/, '$1');
     if (!paths.isAbsolute(dir) || paths.relative(cwd, dir) === '') continue;
+    // npm injects project and ancestor .bin folders into lifecycle scripts.
+    // Never probe a project's executable as a system interpreter.
+    if (/[\\/]node_modules[\\/]\.bin[\\/]?$/i.test(dir)) continue;
     // App execution aliases open the Store. /usr/bin/python3 can prompt for Xcode.
     if (win && /[\\/]WindowsApps[\\/]?$/i.test(dir)) continue;
     for (const name of names) {
@@ -213,7 +251,7 @@ async function resolvePython({ allowDownload = true } = {}) {
   if (!allowDownload) return null;
   if (process.env.CODEX_DECK_NO_DOWNLOAD === '1') {
     throw new Error(
-      'Runtime downloads are disabled. Install CPython 3.11+ or set CODEX_DECK_PYTHON to its absolute path.',
+      'Runtime downloads are disabled. Unset CODEX_DECK_NO_DOWNLOAD then run codex-deck --setup.',
     );
   }
   console.error(
@@ -227,14 +265,15 @@ async function resolvePython({ allowDownload = true } = {}) {
     return await install(asset);
   } catch (error) {
     throw new Error(
-      error.message +
-        ' You can also install CPython 3.11+ and set CODEX_DECK_PYTHON to its absolute path.',
+      error.message + ' Check access to GitHub and retry npm install -g codex-deck-cli.',
     );
   }
 }
 
 module.exports = {
   flags,
+  bundledCodex,
+  missingCodex,
   executable,
   candidates,
   runtimeSpec,

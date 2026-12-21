@@ -45,10 +45,10 @@ class Versions(unittest.TestCase):
 
     def test_other_window_already_updated(self):
         with patch.object(updates, "global_install", return_value=True), patch.object(
-            Path, "read_bytes", return_value=b'{"version":"2.0.0"}'
+            Path, "read_bytes", return_value=b'{"version":"10.0.0"}'
         ), patch("deck.updates.subprocess.run") as run:
             with self.assertRaisesRegex(RuntimeError, "Another window"):
-                updates.install(updates.Release("2.0.0"))
+                updates.install(updates.Release("10.0.0"))
             run.assert_not_called()
 
 

@@ -15,6 +15,8 @@ from textual.widgets import Button, Input, Label, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
 from .library import chat_rows, cloud_session, dated, web_projects
+from .gallery import InlinePicture
+from .formatting import format_message
 from .model import compact, effort_label, normalize_item, safe, title_of
 from .rpc import cloud_tasks
 
@@ -79,7 +81,10 @@ def transcript(pane, display, mode):
         if text:
             text.append("\n" if command else "\n\n")
         text.append(label + "  ", style="bold " + COLORS.get(label, MUTED))
-        text.append(value, style="#d4bdff" if label == "Summary" else MUTED if command else WHITE)
+        if label == "Codex":
+            text.append_text(format_message(value))
+        else:
+            text.append(value, style="#d4bdff" if label == "Summary" else MUTED if command else WHITE)
     if not text:
         if pane.thread:
             text.append(
@@ -287,6 +292,7 @@ class Panel(Vertical):
         self.dragging = False
         self.feed = Static(classes="feed", markup=False)
         self.viewport = VerticalScroll(self.feed, classes="viewport", can_focus=False)
+        self.picture = InlinePicture(slot)
         self.editor = Composer(slot)
         self.meta = Static(classes="meta", markup=False)
         super().__init__(id=f"panel-{slot}", classes="panel")
@@ -296,6 +302,7 @@ class Panel(Vertical):
             yield self.header_line
             yield self.expand_button
         yield self.viewport
+        yield self.picture
         yield self.question
         yield self.meta
         yield self.editor
@@ -379,6 +386,7 @@ class Panel(Vertical):
 
     def render_pane(self, pane, display, mode, default_model, number):
         self.render_heading(pane, mode, number)
+        self.picture.show_picture(pane.picture)
         signature = (id(pane), pane.revision, display, mode, default_model, self.size)
         if self.last_signature == signature:
             return
@@ -398,7 +406,8 @@ class Panel(Vertical):
             self.feed.update(content)
             # Reattach on new text even after Page Up. Textual measures wrapped
             # lines on the next refresh, then keeps the bottom pinned on reflow.
-            self.viewport.scroll_end(animate=False, x_axis=False)
+            if not pane.held:
+                self.viewport.scroll_end(animate=False, x_axis=False)
         if pane.reference:
             info = f"{pane.origin}   ·   /open original   ·   /fork request"
             placeholder = "Open with /open or continue with /fork…"
@@ -428,6 +437,12 @@ class Panel(Vertical):
             info = f"F3  {label}  ·  {model}  ·  {effort_label(pane.effort)}"
             if not pane.project_chosen:
                 info = f"F3  Choose project  ·  {label}  ·  {model}"
+        if pane.attachments:
+            info = f"+{len(pane.attachments)} attached  ·  " + info
+        if pane.held:
+            info = "Scroll paused  ·  /hold   " + info
+        if pane.pinned:
+            info = "Pinned   " + info
         self.meta.update(Text(safe(info), style=BLUE if fresh else "#9ab4e8", no_wrap=True, overflow="ellipsis"))
         self.meta.tooltip = pane.cwd
         self.editor.placeholder = placeholder

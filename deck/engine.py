@@ -19,7 +19,7 @@ from .model import (
     team_instructions,
     title_of,
 )
-from .rpc import CodexError, Server, cloud_tasks, visible_models
+from .rpc import CodexError, Server, cloud_tasks, sign_in_required, visible_models
 from .usage import Usage, saved_usage
 
 ACTIVITY = {
@@ -30,6 +30,9 @@ ACTIVITY = {
     "fileChange": "Editing",
     "mcpToolCall": "Running",
     "webSearch": "Searching",
+    "imageGeneration": "Generating image",
+    "imageView": "Viewing image",
+    "dynamicToolCall": "Running",
 }
 
 # This sets concurrency for lead sessions only. Displaying a team is unbounded.
@@ -73,6 +76,7 @@ class Engine:
         self.overridden = set()
         self.models = []
         self.online = False
+        self.needs_login = False
         self.status = "Connecting"
         self.tasks = set()
         self.seen_live = set()
@@ -121,7 +125,7 @@ class Engine:
         specs = [ModelSpec.from_row(row) for row in rows]
         if not specs:
             raise CodexError(
-                "No models available for this account. Check your login and reconnect with F9."
+                "No models available. Run codex-deck login and reconnect with F9."
             )
         self.specs = {spec.name: spec for spec in specs}
         self.models = list(self.specs)
@@ -157,6 +161,11 @@ class Engine:
             self.project_defaults.clear()
             self.inherited.clear()
             self.overridden.clear()
+            self.needs_login = await sign_in_required(self.server)
+            if self.needs_login:
+                self.online = False
+                self.status = "Sign in · /login"
+                return
             self.configure_models(await visible_models(self.server))
             self.online = True
             self.status = "Connected"
@@ -305,8 +314,19 @@ class Engine:
         if "id" in msg:
             self.request(msg)
             return
+        if method in {"turn/completed", "deck/disconnected"} and (callback := getattr(self, "workflow_event", None)):
+            callback(method, data)
+        if method in {"serverRequest/resolved", "deck/disconnected"} and (callback := getattr(self, "inbox_event", None)):
+            callback(method, data)
         if method == "deck/invalidEvent":
             self.notify("Unsupported event from Codex · " + data["name"])
+            return
+        if method == "account/login/completed":
+            if data.get("success") and self.needs_login:
+                self.schedule(self.reconnect())
+                self.notify("Signed in. Reconnecting…")
+            elif not data.get("success"):
+                self.notify("Sign-in did not complete. Use /login to try again.")
             return
         if method == "deck/disconnected":
             self.online = False
@@ -348,7 +368,8 @@ class Engine:
             pane.turn = pane.active_item = ""
             pane.external_busy = False
             for item in turn.get("items") or []:
-                if item.get("type") in {"reasoning", "userMessage"} or item.get("questions"):
+                if item.get("type") in {"reasoning", "userMessage", "imageView", "imageGeneration",
+                                        "mcpToolCall", "dynamicToolCall", "agentMessage"} or item.get("questions"):
                     pane.add(item)
             pane.set_status(
                 {"interrupted": "Stopped", "failed": "Failed"}.get(turn["status"], "Done"),
@@ -358,6 +379,8 @@ class Engine:
                 pane.log(turn["error"].get("message", "Turn failed"), "Error", True)
             if pane.child and len(pane.items) == 0:
                 self.schedule(self.refresh_agent(pane))
+        elif method == "turn/diff/updated" and data.get("diff"):
+            pane.add({"type": "turnDiff", "id": "diff." + data["turnId"], "diff": data["diff"][:180000]})
         elif method == "thread/status/changed":
             flags = data.get("status", {}).get("activeFlags", [])
             if flags:
@@ -434,7 +457,7 @@ class Engine:
         ident = row.get("id")
         kind = row.get("kind")
         current = self.board.panes[slot]
-        if current.busy or current.draft:
+        if current.busy or current.draft or current.attachments:
             raise CodexError(
                 "This pane has a task or draft. Select a free pane or clear the draft."
             )
@@ -452,7 +475,7 @@ class Engine:
         current.set_status("Loading")
         try:
             history = await self.server.history(ident)
-            if not self.alive(current) or current.draft or self.board.find(ident):
+            if not self.alive(current) or current.draft or current.attachments or self.board.find(ident):
                 return
             pane = PaneState(
                 slot,
@@ -794,11 +817,13 @@ class Engine:
             pane.questions.pop(question.key)
             pane.change()
 
-    async def submit(self, pane, message, force=False, context="", helpers=None):
+    async def submit(self, pane, message, force=False, context="", helpers=None, inputs=None):
         if helpers is not None and not (1 <= helpers <= MAX_HELPERS):
             raise CodexError(f"Choose between 1 and {MAX_HELPERS} helpers.")
         capacity = helpers or 3
         if not self.online:
+            if self.needs_login:
+                raise CodexError("Use /login to sign in. Your draft is still here.")
             raise CodexError("Waiting for a connection. Your draft is still here.")
         if pane.child:
             parent = self.board.find(pane.parent)
@@ -807,7 +832,7 @@ class Engine:
             instruction = (
                 f"Send this follow-up to your helper {pane.name} ({pane.thread}): {message}"
             )
-            await self.submit(parent, instruction)
+            await self.submit(parent, instruction, inputs=inputs)
             pane.log(message, "To lead")
             return
         if pane.reference:
@@ -816,7 +841,7 @@ class Engine:
             )
         if pane.pending:
             raise CodexError("This pane is already connecting.")
-        if not message.strip():
+        if not message.strip() and not inputs:
             return
         if pane.turn:
             if force:
@@ -828,7 +853,7 @@ class Engine:
                 {
                     "threadId": pane.thread,
                     "expectedTurnId": pane.turn,
-                    "input": [{"type": "text", "text": message, "text_elements": []}],
+                    "input": [{"type": "text", "text": message, "text_elements": []}, *(inputs or [])],
                 },
             )
             return
@@ -867,7 +892,7 @@ class Engine:
                 {
                     "threadId": pane.thread,
                     **policy,
-                    "input": [{"type": "text", "text": content, "text_elements": []}],
+                    "input": [{"type": "text", "text": content, "text_elements": []}, *(inputs or [])],
                     "model": pane.model or self.default_model,
                     "effort": pane.effort or None,
                     "summary": "auto",
@@ -918,7 +943,7 @@ class Engine:
                 context = "\n\n".join(
                     f"{v.get('label')}: {v['text']}"
                     for v in pane.items.values()
-                    if v.get("label") != "Deck"
+                    if v.get("label") != "Deck" and isinstance(v.get("text"), str)
                 )[-48000:]
                 target.log("Continuing from " + pane.name, "Source")
             else:
@@ -942,12 +967,14 @@ class Engine:
                 target.owned = True
                 target.origin = "Deck"
                 target.items = pane.items.copy()
+                target.picture = pane.picture
+            target.attachments = pane.attachments.copy()
             target.draft = pane.draft
             self.board.panes[pane.slot] = target
             if target.thread:
                 self.bind_usage(target, info["thread"])
             try:
-                await self.submit(target, message, context=context)
+                await self.submit(target, message, context=context, inputs=target.attachments)
                 self.board.release_helpers(pane)
                 if pane.reference:
                     self.dismissed.add(pane.reference)

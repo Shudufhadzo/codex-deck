@@ -1,6 +1,6 @@
 {
   "name": "codex-deck-cli",
-  "version": "1.7.0",
+  "version": "2.0.0",
   "description": "Independent terminal dashboard for parallel Codex conversations and agents on Windows and macOS.",
   "license": "MIT",
   "publishConfig": {
@@ -27,6 +27,11 @@
   "engines": {
     "node": ">=22"
   },
+  "dependencies": {
+    "@openai/codex": "0.179.0",
+    "jpeg-js": "0.4.4",
+    "pngjs": "7.0.0"
+  },
   "os": [
     "darwin",
     "win32"
@@ -37,12 +42,24 @@
   ],
   "files": [
     "bin/codex-deck.cjs",
+    "bin/install.cjs",
+    "bin/pixels.cjs",
     "bin/runtime.cjs",
     "bin/runtimes.json",
     "launch.py",
     "follow.py",
     "deck/__init__.py",
     "deck/app.py",
+    "deck/commands.py",
+    "deck/compose.py",
+    "deck/formatting.py",
+    "deck/routines.py",
+    "deck/gallery.py",
+    "deck/inbox.py",
+    "deck/media.py",
+    "deck/viewer.py",
+    "deck/viewer.html",
+    "deck/workflow.py",
     "deck/engine.py",
     "deck/library.py",
     "deck/model.py",
@@ -79,6 +96,7 @@
     "!**/*.pyo"
   ],
   "scripts": {
+    "postinstall": "node bin/install.cjs",
     "test": "node --test tests/npm.test.cjs",
     "verify:install": "node scripts/verify-install.cjs",
     "package": "node scripts/verify-install.cjs --release"

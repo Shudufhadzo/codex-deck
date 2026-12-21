@@ -12,7 +12,7 @@ const pkg = require('../package.json');
 const pins = require('../bin/runtimes.json');
 const launcher = path.resolve(__dirname, '..', pkg.bin['codex-deck']);
 
-test('npm contains the portable command and no automatic install hooks', () => {
+test('npm includes the Codex dependency and only the audited setup hook', () => {
   assert.equal(pkg.name, 'codex-deck-cli');
   assert.equal(pkg.license, 'MIT');
   assert.ok(pkg.files.includes('LICENSE'));
@@ -24,9 +24,53 @@ test('npm contains the portable command and no automatic install hooks', () => {
   );
   assert.deepEqual(pkg.os, ['darwin', 'win32']);
   assert.deepEqual(pkg.cpu, ['arm64', 'x64']);
-  assert.equal(pkg.dependencies, undefined);
-  for (const name of ['preinstall', 'install', 'postinstall', 'prepare'])
+  assert.match(pkg.dependencies['@openai/codex'], /^\d+\.\d+\.\d+$/);
+  assert.ok(pkg.files.includes('bin/install.cjs'));
+  assert.equal(pkg.scripts.postinstall, 'node bin/install.cjs');
+  for (const name of ['preinstall', 'install', 'prepare'])
     assert.equal(pkg.scripts[name], undefined);
+});
+
+test('native Codex lookup works for nested or hoisted npm dependencies on all targets', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-native-'));
+  try {
+    let fixture = 0;
+    for (const platform of ['darwin', 'win32']) {
+      for (const arch of ['x64', 'arm64']) {
+        for (const nested of [false, true]) {
+          const modules = path.join(root, String(++fixture), 'node_modules');
+          const wrapper = path.join(modules, '@openai', 'codex');
+          fs.mkdirSync(wrapper, { recursive: true });
+          const manifest = path.join(wrapper, 'package.json');
+          fs.writeFileSync(manifest, '{}');
+          const target = (arch === 'x64' ? 'x86_64' : 'aarch64') +
+            (platform === 'win32' ? '-pc-windows-msvc' : '-apple-darwin');
+          const native = path.join(
+            nested ? path.join(wrapper, 'node_modules') : modules,
+            '@openai', 'codex-' + platform + '-' + arch,
+          );
+          const binary = path.join(
+            native, 'vendor', target, 'bin', platform === 'win32' ? 'codex.exe' : 'codex',
+          );
+          fs.mkdirSync(path.dirname(binary), { recursive: true });
+          fs.writeFileSync(path.join(native, 'package.json'), '{}');
+          fs.writeFileSync(binary, '');
+          assert.equal(runtime.bundledCodex(platform, arch, () => manifest), binary);
+        }
+      }
+    }
+    assert.equal(runtime.bundledCodex('win32', 'x64', () => { throw Error(); }), null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('login accepts only supported interactive options', () => {
+  const result = spawnSync(process.execPath, [launcher, 'login', '--bad-option'], {
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Usage: codex-deck login/);
 });
 
 test('pinned runtime asset and executable paths cover Intel, x64 and ARM64', () => {
@@ -85,6 +129,8 @@ test('search only uses absolute interpreter paths and skips CWD and OS installat
   );
   assert.ok(mac.some(([p]) => p === '/opt/homebrew/bin/python3'));
   assert.ok(mac.some(([p]) => p === '/usr/local/bin/python3.11'));
+  assert.deepEqual(runtime.candidates('darwin', '/work/node_modules/.bin', '/project'), []);
+  assert.deepEqual(runtime.candidates('win32', 'D:\\work\\node_modules\\.bin', 'C:\\app'), []);
 });
 
 test('a bad hash, incorrect size or untrusted URL is rejected before extraction', async () => {

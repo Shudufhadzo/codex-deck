@@ -15,6 +15,58 @@
     codex-deck --models
     codex-deck --model gpt-6.3-astra --effort high
 
+Version 2.0 installs Codex and the image decoders through npm. Deck reuses compatible Python or prepares a verified private copy. Choose **Open browser** on first launch and sign in with ChatGPT. Existing accounts keep their sign-in. Type `/login` to reopen the prompt or run `codex-deck login` outside Deck.
+
+## Commands and tools
+
+Press **Ctrl+K**, type part of an action or description and use the arrows and Enter. Esc cancels. The menu stays available on small terminals.
+
+| Task | Shortcut or command |
+| --- | --- |
+| Questions, permissions and tool requests | **Ctrl+B** or `/inbox` |
+| View and compare images | **Ctrl+G** or `/gallery` |
+| Attach a local file or screenshot | **Ctrl+O** or `/attach PATH`, **Ctrl+Y** or `/paste-image` |
+| Review or remove items from the next message | `/attachments` |
+| Jump to an agent or review latest replies | `/agents`, `/brief` |
+| Pin an agent near the front or pause scrolling | `/pin`, `/hold` |
+| Search loaded transcripts | `/search` or `/search TEXT` |
+| Review reported code changes and outputs | `/diff`, `/results` |
+| Check account usage windows | `/usage` |
+| Find skills or MCP tools | `/skills`, `/tools` |
+
+Selecting a tool adds a request to the draft. Selecting a skill attaches its native skill reference. Account, runtime and integration permissions determine availability. Supported MCP forms appear in the inbox. A web sign-in opens only after you confirm the displayed origin. Unsupported forms or client tools can require the original app.
+
+## Images and attachments
+
+PNG and JPEG results show a colour thumbnail inside the relevant pane. Click it or press **Ctrl+G**. The gallery collects up to 160 pictures from loaded conversations and draft selections in the current window. Generated images, local screenshots, tool results and supported references can reappear when you reopen a chat. For private image identifiers, Deck requests the picture from its original Codex turn where supported. Use `/open` if the original is available only in the source app.
+
+| Gallery control | Action |
+| --- | --- |
+| Arrows | Browse or pan while zoomed |
+| **Space**, **C** | Mark pictures and compare side by side |
+| **+**, **−**, **0** | Zoom in, zoom out, fit |
+| **L** | Follow new pictures while agents work |
+| **X** | Show a larger native Sixel image on a supported terminal |
+| **A** | Attach marked pictures or the current image to the originating draft |
+| **S**, **Y**, **O** | Save a new copy, copy a picture or open the original |
+| **V** | Open selected pictures for full-resolution local review |
+| **Esc** | Close the current view |
+
+Standard previews use coloured terminal cells. For small text use **X** or **V**. Recent Windows Terminal versions support Sixel. If detection misses a supported terminal, set `CODEX_DECK_SIXEL=1`. Set it to `0` to disable native output.
+
+**V** opens a private address on this computer in the default browser. Compare images, draw rectangles, add a note and export PNGs. Attach selected pictures back to the original pane to compose one instruction about several changes. The viewer serves only the selected images and closes with Deck or after 45 minutes. Keep the address private. Annotated copies leave originals unchanged. GIF and WebP files use the graphical viewer.
+
+Attach up to eight items. Raster images have a 16 MiB and 20 megapixel limit per image. Audio paths support WAV, MP3, M4A, OGG and FLAC up to 16 MiB, subject to model support. Other files and directories are passed as local paths. Review the destination, add instructions and press Enter. A helper follow-up goes through the lead.
+
+## Coordinate work
+
+- During an active local turn, type `/queue Review the changes when the tests pass`. Use `/queue` to edit or cancel. A follow-up runs only after the expected turn succeeds. Interrupted work, changed media or recipients, and uncertain delivery require review. Queues are in memory and end when Deck closes.
+- Use `/assign` or `/broadcast` with an instruction to choose recipients and confirm. They share text only. Several helpers with one lead share one routing request.
+- Use `/workspace save mobile` and `/workspace load mobile` to remember paths, chat identifiers, names, models, pins, layout and selection. Workspaces exclude messages, drafts, queued instructions and permission overrides. Finish active work before restoring. Loading reads saved history without starting a new turn.
+- `/workflow` offers review, mobile debugging, release readiness and morning briefing prompts. `/role` adds specialist instructions. Both prepare editable text. Use `/workflow save NAME` and **Ctrl+S** to save a reusable prompt. Use `/workflow edit NAME` or `/workflow delete NAME` to manage it.
+- `/goal` reads the current Codex goal on supported runtimes. On an idle local conversation, `/goal set --budget 50000 Review the checkout` requests a paused goal after review. `/goal resume` and `/goal pause` change status with confirmation.
+- Choose a result or diff to inspect, copy or attach its displayed excerpt to your selected draft. Check excerpts before sharing between projects. Keep the original log or file for complete output.
+
 ## Update notifications
 
 Deck checks the public npm registry for the `latest` version of `codex-deck-cli` at startup and every six hours. The request carries no project paths, chat content or Codex credentials. Offline checks fail quietly. Set `CODEX_DECK_NO_UPDATE_CHECK=1` to disable background checks. Use **/update** or `codex-deck --check-update` for a manual check.
@@ -33,7 +85,7 @@ Deck requests the saved projects from the local Codex app server each time. A ma
 
 ## Model availability
 
-On Windows and macOS, Deck compares the versions of the standalone CLI and the installed Codex desktop runtime. The newer available client provides the app server. If the two versions match, Deck keeps using the standalone CLI. No global CLI settings or login files are changed.
+On Windows and macOS, Deck compares the included Codex executable, an existing standalone CLI and the desktop runtime, and uses the newest available app server. Existing installations take precedence on ties. Use `codex-deck --codex-version` to check the included CLI. No global model or CLI configuration changes are needed.
 
 Run **codex-deck --models** to see the chosen executable, version, and signed-in models with their supported reasoning levels. Deck calls model/list on that server and follows every page of picker-visible models. A catalog entry can still be unavailable for a particular turn because of account, workspace, or service restrictions. The [Codex app server guide](https://developers.openai.com/codex/app-server/) describes the model picker.
 
@@ -139,7 +191,11 @@ Before moving or removing an installation, run **codex-deck --disconnect-browser
 
 The extension requests temporary access to the selected tab, permission to read the displayed messages and question cards and permission to talk to the local helper. It reads up to 12 rendered user and assistant messages, capped at 10,000 characters each. It also reads up to eight visible question cards with up to twelve choices each. It skips form values. If you already installed the unpacked reader, reload it on the extensions page, refresh your chat and enable following again. It can read the selected page after you click the toolbar button. It does not request cookie access. New browser layouts or browser policies may affect compatibility. The extension never posts messages to ChatGPT. Removing the extension stops future browser access.
 
+The regular button follows text only. For visible assistant pictures, right-click the extension icon and choose **Follow with image previews in Codex Deck**. The IMG badge indicates image mode. The reader can include up to four thumbnails with a maximum dimension of 512 pixels. Some content cannot be read under browser security rules. Use `/open` for originals. Click the button again to stop.
+
 ## Data and permissions
+
+The local data folder also contains workspace metadata in `workspaces.json`, saved templates in `workflows.json` and cached previews, pasted images and annotated copies in `media`. Treat these as private files. Close Deck before removing caches. Removing media can make some previews unavailable. Use **Save** for pictures you want to keep independently.
 
 **Inherit from Codex** is the default. Deck lets the [local Codex app server](https://developers.openai.com/codex/app-server/) resolve permissions and approvals for new, resumed and forked chats. The bottom bar previews the selected folder's configuration and shows the returned profile when the chat opens. Settings available only inside another client or on the ChatGPT website cannot be imported. Use **F9** while idle to reconnect after changing Codex settings.
 

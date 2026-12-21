@@ -37,13 +37,13 @@ def run(argv, *, env, cwd=ROOT, expected=0):
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        timeout=270,
+        timeout=480,
     )
     text = result.stdout.decode("utf-8-sig", "replace")
     if result.returncode != expected:
         problem = result.stderr.decode("utf-8", "replace")[-1500:] or text[-400:]
         raise RuntimeError(f"{Path(argv[0]).name} returned {result.returncode}. {problem}")
-    return text
+    return text if expected == 0 else text + result.stderr.decode("utf-8-sig", "replace")
 
 
 def inspect_package(archive):
@@ -59,13 +59,19 @@ def inspect_package(archive):
         "browser/manifest.json",
         "browser/worker.js",
         "bin/codex-deck.cjs",
+        "bin/install.cjs",
+        "bin/pixels.cjs",
         "bin/runtime.cjs",
         "bin/runtimes.json",
         "deck/style.tcss",
+        "deck/viewer.html",
     }
     expected.update(
         "deck/" + name + ".py"
-        for name in ("__init__", "app", "engine", "library", "model", "rpc", "updates", "usage", "views")
+        for name in (
+            "__init__", "app", "commands", "compose", "engine", "formatting", "gallery", "inbox",
+            "library", "media", "model", "routines", "rpc", "updates", "usage", "viewer", "views", "workflow",
+        )
     )
     hashes = {}
     with tarfile.open(archive, "r:gz") as tar:
@@ -96,9 +102,11 @@ def inspect_package(archive):
         digest(vendor.encode()) == VENDOR_DIGEST,
         "Vendor files differ from the reviewed distribution",
     )
+    scripts = META.get("scripts", {})
     require(
-        not set(META.get("scripts", {})) & {"preinstall", "install", "postinstall", "prepare"},
-        "Do not run install lifecycle scripts",
+        scripts.get("postinstall") == "node bin/install.cjs"
+        and not set(scripts) & {"preinstall", "install", "prepare"},
+        "Only the reviewed Deck runtime bootstrap may run during installation",
     )
     print(
         f"Inspected {len(hashes)} files, including {vendor.count(chr(10))} verified dependency files.",
@@ -107,7 +115,7 @@ def inspect_package(archive):
     return hashes
 
 
-def check_installed(prefix, cwd, env, hashes, *, live=False):
+def check_installed(prefix, cwd, env, hashes, *, node, live=False):
     shim = prefix / "codex-deck.cmd" if WINDOWS else prefix / "bin/codex-deck"
     package = (prefix if WINDOWS else prefix / "lib") / "node_modules" / NAME
     require(shim.is_file() and os.access(shim, os.X_OK), "Missing executable npm launcher")
@@ -139,12 +147,38 @@ def check_installed(prefix, cwd, env, hashes, *, live=False):
         return run(command, cwd=cwd, env=settings, expected=expected)
 
     require(launch("--version").strip() == "Codex Deck " + VERSION, "Incorrect launcher version")
+    codex = launch("--codex-version").strip()
+    require(
+        codex.split()[-1:] == [META["dependencies"]["@openai/codex"]],
+        "The included Codex CLI does not match the pinned version",
+    )
+    require("login" in launch("login", "--help").lower(), "Bundled login command unavailable")
+    print("Included runtime:", codex, flush=True)
+    run(
+        [node, ROOT / "scripts/verify-install.cjs", "--verify-images", package / "bin/pixels.cjs"],
+        cwd=cwd, env=env,
+    )
+    print("Verified installed PNG and JPEG image decoding.", flush=True)
     python = launch("--setup").strip()
     require("Codex Deck " + VERSION + " is ready with Python" in python, "Missing Python runtime")
     print(python.splitlines()[0], flush=True)
     # All remaining local runs must work without a download.
     env["CODEX_DECK_NO_DOWNLOAD"] = "1"
-    require("--disconnect-browser" in launch("--help"), "Incomplete help text")
+    help_text = launch("--help")
+    require("--disconnect-browser" in help_text and "codex-deck login" in help_text, "Incomplete help text")
+    if not env.get("CODEX_HOME"):
+        raise RuntimeError("The fresh installation must use an isolated Codex home.")
+    # Test explicitly against the npm binary even when this machine has Desktop.
+    # The account check uses an empty private home. It does not perform a login.
+    probe = run(
+        [node, "-e", "process.stdout.write(require(process.argv[1]).bundledCodex())",
+         package / "bin/runtime.cjs"], cwd=cwd, env=env,
+    )
+    require(Path(probe).resolve().is_relative_to(package.resolve()), "Expected private npm Codex")
+    if WINDOWS:
+        unsigned = launch("login", "status", expected=1)
+        require("not logged in" in unsigned.lower(), "No signed-out status in clean install")
+        print("Verified first-run profile has no existing Codex sign-in.", flush=True)
     folder = cwd / "work & notes"
     folder.mkdir()
     require("is ready" in launch(folder.name, "--setup"), "CWD or argument forwarding failed")
@@ -221,6 +255,10 @@ def main():
     parser.add_argument("npm")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--managed", action="store_true")
+    parser.add_argument(
+        "--skip-hooks", action="store_true",
+        help="verify fallback setup for users whose npm policy ignores lifecycle scripts",
+    )
     parser.add_argument("--check", action="store_true")
     parser.add_argument(
         "--posix-probe",
@@ -249,16 +287,41 @@ def main():
         prefix = base / "npm prefix"
         work = base / "test project"
         work.mkdir()
+        # Keep npm's lifecycle and CLI checks inside a clean profile. No user
+        # npmrc, credentials, Desktop hints or preinstalled CLI on the test PATH.
+        keep = {
+            "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PROCESSOR_ARCHITECTURE",
+            "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "PROGRAMFILES", "PROGRAMFILES(X86)",
+        }
+        env = {key: value for key, value in os.environ.items() if key.upper() in keep}
+        # Codex requires an explicit CODEX_HOME override to exist already.
+        (base / ".codex").mkdir()
+        env.update(USERPROFILE=str(base), HOME=str(base), CODEX_HOME=str(base / ".codex"))
+        if WINDOWS:
+            system = Path(os.environ["SystemRoot"])
+            paths = [system / "System32", system]
+            env.update(LOCALAPPDATA=str(base / "Local AppData"), APPDATA=str(base / "Roaming"))
+        else:
+            paths = [Path("/usr/bin"), Path("/bin")]
+        env["PATH"] = os.pathsep.join(map(str, [Path(args.node).parent, *paths]))
+        if args.managed and not WINDOWS:
+            env["CODEX_DECK_PYTHON"] = "managed"
+        elif not args.managed:
+            env.update(CODEX_DECK_PYTHON=sys.executable, CODEX_DECK_NO_DOWNLOAD="1")
         npm_env = dict(
-            os.environ,
+            env,
             npm_config_cache=str(base / "npm-cache"),
             npm_config_audit="false",
             npm_config_fund="false",
             npm_config_update_notifier="false",
+            npm_config_fetch_retries="1",
         )
 
         def npm(*params):
-            return run([args.node, args.npm, *params, "--ignore-scripts", "--offline"], env=npm_env)
+            options = [] if params[0] == "install" and not args.skip_hooks else ["--ignore-scripts"]
+            if params[0] != "install":
+                options.append("--offline")
+            return run([args.node, args.npm, *params, *options], env=npm_env)
 
         if args.archive:
             archive = args.archive.resolve(strict=True)
@@ -274,19 +337,16 @@ def main():
         platform = ["--force"] if args.posix_probe else []
         npm("install", "--global", "--prefix", str(prefix), str(archive), *platform)
         require(prefix.resolve().is_relative_to(base), "Unexpected npm prefix")
-        env = dict(
-            os.environ, USERPROFILE=str(base), HOME=str(base), CODEX_HOME=str(base / ".codex")
-        )
-        if WINDOWS:
-            env.update(LOCALAPPDATA=str(base / "Local AppData"), APPDATA=str(base / "Roaming"))
-        else:
-            env.pop("LOCALAPPDATA", None)
-        if args.managed:
-            env["CODEX_DECK_PYTHON"] = "managed"
-            env.pop("CODEX_DECK_NO_DOWNLOAD", None)
-        else:
+        if args.managed and not args.skip_hooks:
+            # No lazy download is allowed to mask a skipped or broken hook.
+            if WINDOWS:
+                runtime_root = Path(env["LOCALAPPDATA"]) / "CodexDeck/runtime"
+                require(any(runtime_root.glob("*/python/python.exe")), "Missing npm-prepared Python")
             env["CODEX_DECK_NO_DOWNLOAD"] = "1"
-        shim, package, saved = check_installed(prefix, work, env, hashes, live=args.check)
+            print("Checking npm-prepared Python with downloads disabled.", flush=True)
+        shim, package, saved = check_installed(
+            prefix, work, env, hashes, node=args.node, live=args.check
+        )
         npm("uninstall", "--global", "--prefix", str(prefix), NAME, *platform)
         require(
             not shim.exists()

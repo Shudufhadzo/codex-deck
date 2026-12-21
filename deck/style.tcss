@@ -26,6 +26,11 @@ Screen {
     text-style: none;
 }
 #top #bar-model, #top #bar-details { color: #ff91ea; }
+#top #bar-inbox.waiting { background: #ffbe62; color: #10132c; text-style: bold; }
+#top #bar-gallery { color: #32ffcb; }
+Screen.small-bar #bar-folder, Screen.small-bar #bar-sessions { display: none; }
+Screen.trim-bar #bar-commands, Screen.trim-bar #bar-mode, Screen.trim-bar #bar-zoom { display: none; }
+Screen.tiny-bar #brand { display: none; }
 #top #bar-mode, #top #bar-layout { color: #c5a4ff; }
 #top Button:hover, .tabs Button:hover, .tabs Button.-primary, #top Button:focus {
     background: #403267;
@@ -169,7 +174,7 @@ Screen.short .meta { margin: 0; }
 Screen.short Composer { height: 2; }
 Screen.short #top { height: 1; }
 Screen.short #usage-summary { padding-top: 0; height: 3; }
-Screen.compact-bar .wide, Screen.small-bar #bar-layout, Screen.small-bar #bar-mode { display: none; }
+Screen.compact-bar .wide, Screen.small-bar #bar-access { display: none; }
 #top #bar-access { color: #b8ff52; }
 Screen.dense .heading-row { margin-bottom: 0; }
 Screen.dense .meta { display: none; }

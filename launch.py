@@ -13,7 +13,7 @@ from deck import __version__, updates
 from deck.app import LAYOUTS, MODES, VIEWS, Deck
 from deck.library import chat_rows, import_chats
 from deck.model import DEFAULT_EFFORT, ModelSpec
-from deck.rpc import Server, cli_version, visible_models
+from deck.rpc import CodexError, Server, cli_version, sign_in_required, visible_models
 
 
 async def check(models_only=False):
@@ -22,6 +22,8 @@ async def check(models_only=False):
         await server.connect()
         version = ".".join(map(str, await asyncio.to_thread(cli_version, server.binary)))
         print("Codex", version, server.binary, flush=True)
+        if await sign_in_required(server):
+            raise CodexError("Sign in with codex-deck login, then retry.")
         listing = await visible_models(server)
         print("Connected. Available models", len(listing))
         if models_only:
@@ -41,6 +43,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog="codex-deck",
         description="Parallel Codex sessions in an adaptive terminal grid on Windows and macOS. Press F1 in the app for controls.",
+        epilog="Account: codex-deck login [status | --device-auth]. Bundled version: codex-deck --codex-version.",
     )
     parser.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     parser.add_argument("--mode", choices=MODES, default="auto")
@@ -104,7 +107,7 @@ def main():
             updates.report()
         elif args.setup:
             print(f"Codex Deck {__version__} is ready with Python {sys.version.split()[0]}.")
-            print("Run codex-deck --check to verify your Codex connection.")
+            print("Sign in once with codex-deck login if needed. Run codex-deck --check to verify your connection.")
         elif args.connect_browser or args.disconnect_browser:
             from follow import register, unregister
 

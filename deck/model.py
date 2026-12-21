@@ -24,6 +24,8 @@ ACTIVE = {
     "Planning",
     "Editing",
     "Searching",
+    "Generating image",
+    "Viewing image",
     "Retrying",
     "Needs input",
     "Stopping",
@@ -216,11 +218,27 @@ def history_key(turn):
         for i in items
         if i.get("type") in {"agentMessage", "userMessage"}
     )
-    return f"{turn['id']}:{turn['status']}:{len(items)}:{hash(visible)}"
+    assets = tuple(
+        (i.get("id"), i.get("status"), i.get("fileId"), i.get("savedPath"),
+         i.get("path"), bool(i.get("result")), bool(i.get("contentItems")))
+        for i in items
+        if i.get("type") in {"imageGeneration", "imageView", "mcpToolCall", "dynamicToolCall"}
+    )
+    return f"{turn['id']}:{turn['status']}:{len(items)}:{hash((visible, assets))}"
 
 
 def normalize_item(item, display):
     kind = item.get("type")
+    if kind in {"imageGeneration", "imageView", "browserImages"}:
+        if item.get("failure") or item.get("status") == "failed":
+            return "Failed", "Image generation failed"
+        if kind == "imageGeneration" and item.get("status") == "inProgress":
+            return "Image", "Generating…"
+        if kind == "imageGeneration" and not (item.get("savedPath") or item.get("result")):
+            return "Image", "Ctrl+G gallery · /open original"
+        return "Image", "Preview in gallery · Ctrl+G"
+    if kind == "dynamicToolCall":
+        return "Tool", f"{item.get('tool', 'Client tool')} · {item.get('status', '')}"
     if kind == "userMessage":
         pieces = [
             ("\n".join(replies_in(piece.get("text", "")).values()) or piece.get("text", ""))
@@ -241,7 +259,10 @@ def normalize_item(item, display):
             if body == questions[0].title:
                 body = ""
             return "Question", "\n\n".join(filter(None, [body, *(q.render() for q in questions)]))
-        return "Codex", item.get("text", "")
+        text = item.get("text") or ""
+        if "data:image/" in text:
+            text = re.sub(r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/=]+", "Ctrl+G gallery", text)
+        return "Codex", text
     if kind == "reasoning":
         parts = public_item(item)["summary"]
         return "Summary", "\n".join(part.strip() for part in parts if part.strip())
@@ -305,6 +326,12 @@ class PaneState:
     pending: bool = False
     external_busy: bool = False
     draft: str = ""
+    attachments: list[dict] = field(default_factory=list)
+    attachment_versions: dict = field(default_factory=dict)
+    picture: object = None
+    media_pending: dict = field(default_factory=dict, repr=False)
+    pinned: bool = False
+    held: bool = False
     items: OrderedDict = field(default_factory=OrderedDict)
     cursor: str = ""
     link: str = ""
@@ -333,7 +360,7 @@ class PaneState:
     @property
     def available(self):
         return not (
-            self.thread or self.pending or self.draft or self.reference
+            self.thread or self.pending or self.draft or self.attachments or self.reference or self.pinned
             or self.project_chosen or self.choosing_project
         )
 
@@ -357,6 +384,8 @@ class PaneState:
         return bool(self.questions) or self.busy or self.external_busy or self.status in ACTIVE
 
     def display_key(self):
+        if self.pinned:
+            return (-1, self.slot, 0)
         if self.active:
             return (0, 0, 0)
         if self.status in FINISHED or (self.status == "Saved" and self.finished_at):
@@ -396,12 +425,22 @@ class PaneState:
                 if question.key not in self.answered:
                     self.questions[question.key] = question
 
+    def track_media(self, key, item, turn_id=""):
+        kind = item.get("type")
+        if kind in {"imageView", "imageGeneration", "mcpToolCall", "dynamicToolCall", "browserImages"} or (
+            kind == "agentMessage" and "![" in (item.get("text") or "")
+        ) or (kind == "userMessage" and any(
+            p.get("type") in ("image", "localImage") for p in item.get("content", [])
+        )):
+            self.media_pending[key] = turn_id or self.turn or self.history_turn
+
     def add(self, item, key=None):
         key = key or item.get("id")
         if not key:
             return
         self.track_questions(item)
         self.items[key] = public_item(item, self.items.get(key))
+        self.track_media(key, item)
         while len(self.items) > 380:
             self.items.popitem(last=False)
         self.change()
@@ -445,6 +484,8 @@ class PaneState:
             for item in turn.get("items", []):
                 if item.get("id"):
                     incoming[item["id"]] = public_item(item, self.items.get(item["id"]))
+                    if self.items.get(item["id"]) != incoming[item["id"]]:
+                        self.track_media(item["id"], item, turn["id"])
         if older:
             incoming.update(self.items)
             self.items = incoming
@@ -520,6 +561,7 @@ class Board:
                 and not p.busy and not p.choosing_project
                 and not p.questions
                 and not p.draft
+                and not p.attachments and not p.pinned
                 and p.status in {"Done", "Stopped", "Failed"}
                 and (next_batch or p.batch < self.panes[0].batch)
             )
@@ -560,7 +602,7 @@ class Board:
         for p in self.panes[1:]:
             if (
                 p.child and p.parent == lead.thread
-                and not (p.busy or p.draft or p.external_busy or p.questions)
+                and not (p.busy or p.draft or p.attachments or p.pinned or p.external_busy or p.questions)
             ):
                 self.panes[p.slot] = PaneState(p.slot, lead.cwd, effort=self.default_effort)
         self.trim()

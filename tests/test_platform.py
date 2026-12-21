@@ -13,14 +13,22 @@ from deck import library, rpc
 
 class PlatformLayout(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="Codex Deck ")
+        # Nested npm package fixtures exceed MAX_PATH under long Windows
+        # sandbox temp roots. Use the extended path for both creation and cleanup.
+        base = tempfile.gettempdir()
+        if os.name == "nt" and not base.startswith("\\\\"):
+            base = "\\\\?\\" + base
+        tmp = tempfile.TemporaryDirectory(prefix="Codex Deck ", dir=base)
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.bin = self.root / "bin with spaces"
         self.start_patch(
             patch.dict(
                 os.environ,
-                {"PATH": str(self.bin), "LOCALAPPDATA": "", "CODEX_APP_RUNTIME_CLI_PATH": ""},
+                {
+                    "PATH": str(self.bin), "LOCALAPPDATA": "", "CODEX_APP_RUNTIME_CLI_PATH": "",
+                    "CODEX_DECK_BUNDLED_CODEX": "",
+                },
             )
         )
         self.start_patch(patch.object(Path, "home", return_value=self.root))
@@ -134,6 +142,6 @@ class PlatformLayout(unittest.TestCase):
             patch.dict(os.environ, {"CODEX_APP_RUNTIME_CLI_PATH": "launch.py"}),
             patch.object(rpc.subprocess, "run") as run,
         ):
-            with self.assertRaisesRegex(rpc.CodexError, r"@openai/codex.*codex login"):
+            with self.assertRaisesRegex(rpc.CodexError, r"--include=optional codex-deck-cli.*codex-deck login"):
                 rpc.executable()
             run.assert_not_called()

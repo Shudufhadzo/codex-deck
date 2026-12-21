@@ -1,5 +1,6 @@
 """Receive a user-selected ChatGPT page over a browser-native local pipe."""
 
+import base64
 import hashlib
 import json
 import os
@@ -15,6 +16,30 @@ from deck.library import home_dir, save_web_project, write_file
 
 EXTENSION_ID = "cbgljghabdeppplhmncpniamoghmkjmf"
 HOST = "local.codex_deck.follow"
+JPEG = "data:image/jpeg;base64,"
+
+
+def _thumbnail(value):
+    """Only accept small, canvas-style JPEG data. Never resolve a URL or a path."""
+    if not isinstance(value, str) or len(value) > 112000 or not value.startswith(JPEG):
+        return False
+    try:
+        data = base64.b64decode(value[len(JPEG):], validate=True)
+    except ValueError:
+        return False
+    if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
+        return False
+    # Skip metadata segments to inspect frame dimensions before caching this preview.
+    offset = 2
+    while offset + 9 < len(data) and data[offset] == 0xFF:
+        marker, size = struct.unpack_from(">BH", data, offset + 1)
+        if size < 2 or offset + 2 + size > len(data) or marker == 0xDA:
+            return False
+        if marker in (0xC0, 0xC2):
+            height, width = struct.unpack_from(">HH", data, offset + 5)
+            return size >= 8 and 0 < height <= 512 and 0 < width <= 512
+        offset += 2 + size
+    return False
 
 
 def save(page):
@@ -25,9 +50,26 @@ def save(page):
     if ident != page["id"] or not isinstance(page.get("messages"), list):
         raise ValueError("Expected an ordinary ChatGPT conversation")
     messages = []
-    for item in page["messages"][-12:]:
-        if item.get("role") in {"user", "assistant"} and isinstance(item.get("text"), str):
-            messages.append({"role": item["role"], "text": item["text"][:10000]})
+    seen = set()
+    for item in reversed(page["messages"][-12:]):
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+            continue
+        if item.get("role") not in ("user", "assistant"):
+            continue
+        message = {"role": item["role"], "text": item["text"][:10000]}
+        images = item.get("images")
+        if (
+            page.get("imagePreviews") is True
+            and item["role"] == "assistant"
+            and isinstance(images, list)
+        ):
+            for value in images[:4]:
+                if len(seen) < 4 and _thumbnail(value) and value not in seen:
+                    message.setdefault("images", []).append(value)
+                    seen.add(value)
+        if message["text"] or message.get("images"):
+            messages.append(message)
+    messages.reverse()
     questions = []
     cards = page.get("questions")
     for card in cards[:8] if isinstance(cards, list) else ():

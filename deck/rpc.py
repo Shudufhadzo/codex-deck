@@ -154,13 +154,33 @@ def select_cli(standalone, desktop):
 select_windows_cli = select_cli
 
 
+def bundled_executable():
+    """The npm launcher supplies the platform-specific binary from its dependency."""
+    candidate = Path(os.environ.get("CODEX_DECK_BUNDLED_CODEX", ""))
+    if sys.platform == "win32" and candidate.suffix.lower() != ".exe":
+        return None
+    return str(candidate) if _executable_file(candidate) else None
+
+
 def executable():
-    path = select_cli(cli_executable(), desktop_executable())
+    path = select_cli(select_cli(cli_executable(), desktop_executable()), bundled_executable())
     if not path:
         raise CodexError(
-            "Install Codex with npm install -g @openai/codex, then run codex login and reopen Deck."
+            "Missing Codex runtime. Run npm install -g --include=optional codex-deck-cli "
+            "to repair the installation, then codex-deck login to sign in."
         )
     return path
+
+
+async def sign_in_required(server):
+    """The local model catalog can be populated even before the first login."""
+    try:
+        response = await server.call("account/read", {"refreshToken": False}, timeout=10)
+    except CodexError as error:
+        if "method not found" in str(error).lower():
+            return False
+        raise
+    return response.get("requiresOpenaiAuth") is True and not response.get("account")
 
 
 async def visible_models(server):
@@ -360,5 +380,5 @@ async def cloud_tasks():
             proc.kill()
             await proc.wait()
     if proc.returncode:
-        raise CodexError("Codex Cloud is unavailable. Check codex login and your connection.")
+        raise CodexError("Codex Cloud is unavailable. Check codex-deck login status and your connection.")
     return json.loads(output).get("tasks", [])

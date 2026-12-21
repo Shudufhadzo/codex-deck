@@ -225,6 +225,8 @@ def show_reference(pane, row):
     pane.link = row.get("url") or ""
     pane.set_status(row["statusText"].replace("_", " ").title())
     pane.items.clear()
+    pane.media_pending.clear()
+    pane.picture = None
     pane.questions.clear()
     pane.answered.clear()
     pane.log(pane.name, row["kind"])
@@ -239,6 +241,8 @@ def show_reference(pane, row):
         for msg in row.get("messages", [])[-80:]:
             if isinstance(msg, dict) and msg.get("role") in {"user", "assistant"}:
                 pane.log(safe(msg.get("text", "")), "You" if msg["role"] == "user" else "ChatGPT")
+                if row.get("statusText") == "Browser" and msg["role"] == "assistant" and msg.get("images"):
+                    pane.add({"type": "browserImages", "images": msg["images"][:4]}, f"browser.{pane.revision}")
         if row.get("questions"):
             pane.add({"type": "agentMessage", "id": "browser.card", "questions": row["questions"]})
     pane.log("Use /open for the original or /fork followed by a request to continue here.", "Deck")

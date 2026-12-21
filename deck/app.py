@@ -1,11 +1,11 @@
 """An adaptive terminal grid for parallel Codex conversations."""
 
 import asyncio
-import json
 import os
 import re
 import webbrowser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from textual import events, on, work
 from textual.app import App
@@ -14,6 +14,11 @@ from textual.containers import Container, Horizontal
 from textual.widgets import Button, Static, TextArea
 
 from . import __version__, updates
+from .commands import CommandsMixin, EXTRA_COMMANDS
+from .compose import AttachmentsMixin, MEDIA_COMMANDS, verify_attachments
+from .inbox import InboxMixin
+from .routines import ROUTINE_COMMANDS, RoutinesMixin
+from .workflow import WorkflowMixin, WORKFLOW_COMMANDS
 from .engine import ACCESS, Engine
 from .library import chat_rows, chatgpt_link, import_chats, read_file, write_file
 from .model import DEFAULT_EFFORT, compact, grid_shape, safe
@@ -38,6 +43,13 @@ VIEWS = {
 }
 MENUS = {"layout": LAYOUTS, "mode": MODES, "commands": VIEWS}
 HELP = """Click a pane, choose it in Details, or press Alt+1 to Alt+9. Tab cycles all panes.
+Ctrl+K opens searchable commands. Ctrl+B opens the inbox for all panes.
+Ctrl+G opens the live gallery. Ctrl+O attaches files. Ctrl+Y attaches a clipboard image.
+Use /attachments to remove items. /tools and /skills show the current catalog.
+/queue adds a follow-up after success. /assign and /broadcast choose recipients.
+/workflow loads reusable prompts. /role adds specialist instructions. /goal manages goals.
+/workspace saves and restores sessions. /results reviews changes and failures.
+/hold pauses scrolling. /pin keeps an agent near the front. /search searches open panes.
 Click a pane title or use Ctrl+E to expand or restore. Drag its right edge to resize.
 Click a question or use Ctrl+R to review and answer. Esc keeps it pending.
 F12 shows or hides Details. Counts are cumulative per conversation.
@@ -67,6 +79,9 @@ The lead stays first. Active panes come next, followed by recent finishes.
 Use Page Up or the wheel to read back. New text returns that pane to the end.
 Thinking and typing show live activity. Summaries appear when Codex shares them."""
 BAR = [
+    ("palette", "^K Menu"),
+    ("inbox", "Inbox"),
+    ("gallery", "^G Media"),
     ("sessions", "F2 Sessions"),
     ("folder", "F3 Projects"),
     ("layout", "F4 Layout"),
@@ -80,7 +95,7 @@ BAR = [
 YES_NO = [(True, "Continue"), (False, "Cancel")]
 
 
-class Deck(App):
+class Deck(AttachmentsMixin, CommandsMixin, RoutinesMixin, WorkflowMixin, InboxMixin, App):
     TITLE = "Codex Deck"
     CSS_PATH = "style.tcss"
     BINDINGS = [Binding(f"alt+{n + 1}", f"position({n})", priority=True) for n in range(9)] + [
@@ -99,6 +114,11 @@ class Deck(App):
             ("f11", "access"),
             ("f12", "details"),
             ("ctrl+e", "expand"),
+            ("ctrl+k", "palette"),
+            ("ctrl+b", "inbox"),
+            ("ctrl+g", "gallery"),
+            ("ctrl+o", "attach"),
+            ("ctrl+y", "paste-image"),
             ("ctrl+r", "answer"),
             ("ctrl+n", "new"),
             ("ctrl+q", "quit"),
@@ -165,13 +185,21 @@ class Deck(App):
             id="update-bar",
         )
         self.update_bar.display = False
+        self.init_inbox()
+        self.init_workflow()
+        self.init_attachments()
+        self.engine.inbox_event = self.inbox_event
+        self.inbox_button = Button("Inbox 0", id="bar-inbox")
 
     def compose(self):
         with Horizontal(id="top"):
             yield self.brand
             for action, label in BAR:
-                wide = action in {"commands", "model", "zoom", "details"}
-                yield Button(label, id="bar-" + action, classes="wide" if wide else "")
+                wide = action in {"commands", "model", "zoom", "details", "layout", "mode"}
+                if action == "inbox":
+                    yield self.inbox_button
+                else:
+                    yield Button(label, id="bar-" + action, classes="wide" if wide else "")
         with Horizontal(id="workspace"):
             yield self.grid
             yield self.details
@@ -294,6 +322,8 @@ class Deck(App):
 
     async def begin(self):
         await self.engine.connect()
+        if self.engine.needs_login:
+            self.menu("login", self.selected)
         sessions, latest, chats = self.startup
         if self.engine.online:
             for slot, session in enumerate(sessions):
@@ -316,7 +346,15 @@ class Deck(App):
             self.engine.schedule(self.engine.poll())
 
     async def on_unmount(self):
+        self.close_inbox()
+        await self.close_viewers()
         await self.engine.close()
+
+    def inbox_event(self, method, params):
+        if method == "deck/disconnected":
+            self.close_inbox()
+        else:
+            self.resolve_request(params)
 
     def notice(self, message):
         if self.is_running:
@@ -356,8 +394,10 @@ class Deck(App):
     def arrange(self, size=None):
         width, height = size or self.size
         narrow = width < 116
-        self.root_screen.set_class(width < 132, "compact-bar")
-        self.root_screen.set_class(width < 82, "small-bar")
+        self.root_screen.set_class(width < 154, "compact-bar")
+        self.root_screen.set_class(width < 194, "trim-bar")
+        self.root_screen.set_class(width < 103, "small-bar")
+        self.root_screen.set_class(width < 62, "tiny-bar")
         self.root_screen.set_class(narrow, "narrow")
         self.root_screen.set_class(height < 23, "tight")
         self.details.display = self.show_details and width >= 72 and height >= 18
@@ -414,12 +454,20 @@ class Deck(App):
         self.sync_panels()
         self.sync_order()
         e = self.engine
+        self.scan_media()
+        count = self.inbox_count()
+        if getattr(self, "_last_inbox", None) != count:
+            self.inbox_button.label = f"Inbox {count}"
+            self.inbox_button.set_class(bool(count), "waiting")
+            self._last_inbox = count
         brief = f"  CODEX DECK   /   {e.board.mode.upper()}   ·   {e.status}"
         if e.read_only:
             brief += "   ·   Read only"
-        if self.size.width < 166:
+        if self.size.width < 214:
             state = "●" if e.online else ("…" if e.status == "Connecting" else "F9")
             brief = f"DECK  {e.board.mode.upper()} {state}" + (" RO" if e.read_only else "")
+        if e.needs_login:
+            brief = "DECK  /login"
         if self.banner != brief:
             self.brand.update(brief)
             self.banner = brief
@@ -446,6 +494,12 @@ class Deck(App):
         )
         if self.size.width < 128:
             footer = f"{access}   {keys} Pane   Ctrl+E Expand   Ctrl+R Answer   F1 Help   Ctrl+Q Quit"
+        if current.attachments:
+            footer = f"Ctrl+O · {len(current.attachments)} attached   " + footer
+        if self.queue_count():
+            footer = f"/queue {self.queue_count()}   " + footer
+        if e.needs_login:
+            footer = "Sign in with /login   ·   Ctrl+K Menu   Ctrl+Q Quit"
         if getattr(self, "_last_footer", "") != footer:
             self._last_footer = footer
             self.bottom.update(footer)
@@ -556,18 +610,20 @@ class Deck(App):
         if not await asyncio.to_thread(webbrowser.open, link):
             self.notice(link)
 
-    async def answer_question(self, pane):
+    async def answer_question(self, pane, question=None):
         questions = list(pane.questions.values())
         if not questions:
             self.notice("No pending question in this pane.")
             return
-        question = questions[0]
-        if len(questions) > 1:
+        if question is not None and pane.questions.get(question.key) != question:
+            raise CodexError("That question has changed. Reopen the inbox.")
+        if question is None and len(questions) > 1:
             question = await self.dialog(
                 Choose("Pending questions", [(q, q.title) for q in questions])
             )
             if not question:
                 return
+        question = question or questions[0]
         if pane.reference or pane.child:
             launch = await self.dialog(
                 Ask(
@@ -619,7 +675,7 @@ class Deck(App):
             raise CodexError("Use Ctrl+N to choose a project for a new chat.")
         pane.choosing_project = True
         try:
-            if new and pane.draft and not await self.dialog(
+            if new and (pane.draft or pane.attachments) and not await self.dialog(
                 Ask("New session", "Discard this unsent draft?", choices=YES_NO)
             ):
                 return False
@@ -728,7 +784,43 @@ class Deck(App):
         e = self.engine
         board = e.board
         pane = board.panes[slot]
-        if action == "answer":
+        if action == "login":
+            if not e.needs_login:
+                self.notice("Already connected." if e.online else "Reconnect with F9 to check your account.")
+                return
+            if not await self.dialog(Ask(
+                "Sign in to Codex",
+                "Deck includes Codex. Sign in with ChatGPT in your browser to start working. "
+                "Return here when finished. You can also use codex-deck login --device-auth in a terminal.",
+                choices=[(True, "Open browser"), (False, "Later")],
+            )):
+                return
+            result = await e.server.call("account/login/start", {"type": "chatgpt"})
+            url = result.get("authUrl", "")
+            auth = urlsplit(url)
+            if (auth.scheme != "https" or auth.netloc != "auth.openai.com"
+                    or not await asyncio.to_thread(webbrowser.open, url)):
+                if result.get("loginId"):
+                    await e.server.call("account/login/cancel", {"loginId": result["loginId"]})
+                raise CodexError("Use codex-deck login in your terminal, then F9 to reconnect.")
+            self.notice("Complete sign-in in your browser. Deck will reconnect.")
+        elif action == "inbox":
+            await self.show_inbox()
+        elif action in WORKFLOW_COMMANDS:
+            editor = self.panels[slot].editor
+            original = editor.text
+            delivered = await self.workflow_menu(action, slot, arg)
+            if (delivered and arg and e.alive(pane) and editor.text == original
+                    and original.strip().partition(" ")[0].lower() == "/" + action):
+                editor.load_text("")
+                pane.draft = ""
+        elif action in ROUTINE_COMMANDS:
+            await self.routine_menu(action, pane, arg)
+        elif action in MEDIA_COMMANDS:
+            await self.media_menu(action, pane, arg)
+        elif action in EXTRA_COMMANDS:
+            await self.extra_menu(action, pane, arg)
+        elif action == "answer":
             if slot in self.sending:
                 return
             self.sending.add(slot)
@@ -788,7 +880,7 @@ class Deck(App):
                 Ask("Codex Deck   /   Shortcuts and commands", HELP, choices=[(True, "Close")])
             )
         elif action == "sessions":
-            if pane.busy or pane.draft:
+            if pane.busy or pane.draft or pane.attachments:
                 raise CodexError("Select an idle pane without a draft to open a saved chat.")
             row = await self.dialog(Sessions(e))
             if row and e.alive(pane):
@@ -835,15 +927,19 @@ class Deck(App):
             await e.stop(pane)
         elif action == "reconnect":
             await e.reconnect()
+            if e.online:
+                self.close_inbox()
         elif action == "update":
             self.check_updates(manual=True)
         elif action == "latest":
             await e.load_live(manual=True)
         elif action == "chats":
             await self.fill_chats()
-        elif action == "name" and arg:
-            pane.name = compact(arg, 80)
-            pane.change()
+        elif action == "name":
+            value = arg or await self.dialog(Ask("Name this agent", "Pane label", pane.name))
+            if value and e.alive(pane):
+                pane.name = compact(safe(value), 80)
+                pane.change()
         elif action == "open":
             await self.open_original(pane)
         elif action == "import":
@@ -857,11 +953,13 @@ class Deck(App):
                 count = await asyncio.to_thread(import_chats, path.strip().strip('"'))
                 self.notice(f"Imported {count} chats. Choose F2 → ChatGPT or use /chats.")
         elif action == "quit":
-            risk = any(p.turn or p.pending or p.draft for p in board.panes)
+            risk = self.queue_count() or self.inbox_count() or any(
+                p.turn or p.pending or p.draft or p.attachments for p in board.panes
+            )
             if not risk or await self.dialog(
                 Ask(
                     "Exit Codex Deck?",
-                    "Quitting can interrupt local work and discard drafts. Saved sessions remain in F2.",
+                    "Quitting can interrupt local work and discard drafts and queued messages. Saved sessions remain in F2.",
                     choices=[(True, "Quit"), (False, "Stay")],
                 )
             ):
@@ -876,8 +974,22 @@ class Deck(App):
             return
         pane = self.engine.board.panes[slot]
         command, _, arg = text.strip().partition(" ")
+        if command.lower() == "/queue" and arg.strip():
+            try:
+                self.queue_next(pane, arg.strip(), pane.attachments)
+            except CodexError as exc:
+                self.notice(str(exc))
+                return
+            pane.attachments.clear()
+            pane.attachment_versions.clear()
+            self.panels[slot].editor.load_text("")
+            pane.draft = ""
+            pane.change()
+            return
         if text.startswith("/") and command not in ("/team", "/fork"):
-            if command[1:].lower() not in set(MENUS) | {
+            if command[1:].lower() not in set(MENUS) | MEDIA_COMMANDS | WORKFLOW_COMMANDS | EXTRA_COMMANDS | ROUTINE_COMMANDS | {
+                "inbox",
+                "login",
                 "folder",
                 "project",
                 "zoom",
@@ -904,8 +1016,9 @@ class Deck(App):
             }:
                 self.notice("Unknown command. Press F1 for help.")
                 return
-            self.panels[slot].editor.load_text("")
-            pane.draft = ""
+            if command.lower() not in ("/assign", "/broadcast") or not arg.strip():
+                self.panels[slot].editor.load_text("")
+                pane.draft = ""
             self.menu(command[1:].lower(), slot, arg.strip())
             return
         self.sending.add(slot)
@@ -919,7 +1032,10 @@ class Deck(App):
 
     async def dispatch(self, pane, text):
         slot, editor = pane.slot, self.panels[pane.slot].editor
+        inputs = list(pane.attachments)
+        extra = {"inputs": inputs} if inputs else {}
         try:
+            verify_attachments(pane)
             cmd, _, arg = text.strip().partition(" ")
             if cmd == "/fork":
                 await self.engine.fork(pane, arg)
@@ -930,11 +1046,17 @@ class Deck(App):
                 if words[0].isdecimal():
                     if len(words) != 2:
                         raise ValueError("Add a task after the number of helpers.")
-                    await self.engine.submit(pane, words[1], force=True, helpers=int(words[0]))
+                    await self.engine.submit(pane, words[1], force=True, helpers=int(words[0]), **extra)
                 else:
-                    await self.engine.submit(pane, arg, force=True)
+                    await self.engine.submit(pane, arg, force=True, **extra)
             else:
-                await self.engine.submit(pane, text)
+                await self.engine.submit(pane, text, **extra)
+            current = self.engine.board.panes[slot]
+            if inputs and current.attachments[:len(inputs)] == inputs:
+                del current.attachments[:len(inputs)]
+                for part in inputs:
+                    current.attachment_versions.pop(part.get("path"), None)
+                current.change()
             if editor.text == text:
                 editor.load_text("")
                 self.engine.board.panes[slot].draft = ""
@@ -945,80 +1067,4 @@ class Deck(App):
 
     @work(exit_on_error=False)
     async def ask_server(self, msg):
-        method, data = msg["method"], msg.get("params") or {}
-        pane = self.engine.board.find(data.get("threadId"))
-        title = (
-            f"Codex {self.order.index(pane.slot) + 1}"
-            if pane and pane.slot in self.order
-            else "Codex"
-        )
-        result = None
-        try:
-            if method in (
-                "item/commandExecution/requestApproval",
-                "item/fileChange/requestApproval",
-            ):
-                decisions = data.get("availableDecisions") or ["accept", "decline"]
-                result = {"decision": "decline" if "decline" in decisions else "cancel"}
-                if pane and "accept" in decisions:
-                    details = json.dumps(data, indent=2, ensure_ascii=False)
-                    allow = await self.dialog(
-                        Ask(
-                            title + " · Approve once?",
-                            safe(details),
-                            choices=[(True, "Allow once"), (False, "Decline")],
-                        )
-                    )
-                    if allow:
-                        result["decision"] = "accept"
-            elif method == "item/permissions/requestApproval":
-                grants = data.get("permissions", {})
-                result = {"permissions": {}, "scope": "turn"}
-                if pane and await self.dialog(
-                    Ask(
-                        title + " · Extra permissions for this turn?",
-                        safe(json.dumps(data, indent=2, ensure_ascii=False)),
-                        choices=[(True, "Allow once"), (False, "Decline")],
-                    )
-                ):
-                    result["permissions"] = grants
-            elif method == "item/tool/requestUserInput":
-                answers = {}
-                result = {"answers": answers}
-                for q in data.get("questions", []) if pane else []:
-                    options = [
-                        (
-                            op["label"],
-                            safe(" · ".join(filter(None, [op["label"], op.get("description")]))),
-                        )
-                        for op in q.get("options") or []
-                    ]
-                    if options and q.get("isOther"):
-                        options.append(("", "Other…"))
-                    reply = (
-                        await self.dialog(Choose(title + " · " + safe(q["question"]), options))
-                        if options
-                        else None
-                    )
-                    if not options or (reply == "" and q.get("isOther")):
-                        reply = await self.dialog(
-                            Ask(title, safe(q["question"]), password=q.get("isSecret", False))
-                        )
-                    answers[q["id"]] = {"answers": [reply] if reply else []}
-            elif method == "mcpServer/elicitation/request":
-                result = {"action": "decline", "content": None, "_meta": None}
-            elif method == "item/tool/call":
-                result = {
-                    "success": False,
-                    "contentItems": [
-                        {"type": "inputText", "text": "Client tool unavailable in Codex Deck."}
-                    ],
-                }
-        except Exception as exc:
-            self.notice(str(exc))
-        payload = (
-            {"result": result}
-            if result is not None
-            else {"error": {"code": -32601, "message": "Unsupported client request"}}
-        )
-        await self.engine.server.send({"id": msg["id"], **payload})
+        await self.handle_request(msg)

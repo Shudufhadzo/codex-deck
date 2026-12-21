@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Image review · Codex Deck</title>
+<link rel="icon" href="data:,">
+<style nonce="__DECK_NONCE__">
+:root {
+  color-scheme:dark;
+  --ink:#edf1ff; --muted:#a3b2d3; --line:#2d364f; --night:#070a15; --panel:#101529;
+  --lime:#b8ff52; --teal:#32ffcb; --gold:#ffcf62; --mono:"Cascadia Mono",Consolas,Menlo,monospace;
+  font:14px/1.45 "Segoe UI Variable Text","Segoe UI","Helvetica Neue",sans-serif;
+  background:var(--night); color:var(--ink);
+}
+* { box-sizing:border-box; min-width:0 }
+body { margin:0; height:100dvh; min-height:420px; display:grid; grid-template-rows:auto 1fr }
+[hidden] { display:none !important }
+button, input { font:inherit; color:inherit }
+button {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  background:transparent; border:1px solid transparent; cursor:pointer;
+  min-height:36px; border-radius:6px; padding:5px 10px;
+}
+button:disabled { opacity:.45; cursor:default }
+button:enabled:hover { background:#242f49 }
+button[aria-pressed=true] { background:#22334c; color:#90f7ff }
+:focus-visible { outline:2px solid var(--teal); outline-offset:2px }
+svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex:none }
+header, .row, nav, .tools, .pair, .identity, .caption, #notes, footer { display:flex; align-items:center }
+header { justify-content:space-between; gap:14px; background:var(--panel); border-bottom:1px solid var(--line); padding:12px 18px }
+.identity { gap:12px; font:14px var(--mono); color:var(--muted) }
+.identity b { color:var(--lime); display:flex; align-items:center; gap:10px; font-size:15px }
+.identity b svg { width:23px; height:23px }
+.identity span { border-left:1px solid var(--line); padding-left:12px }
+.row { gap:5px }
+#attach { padding:7px 15px; margin-left:9px; background:var(--lime); color:#101720; font-weight:650 }
+#attach:enabled:hover { background:#d1ff97 }
+main { display:grid; grid-template-columns:220px minmax(0,1fr); min-height:0 }
+aside { min-height:0; display:grid; grid-template-rows:auto 1fr; background:#0d1223; border-right:1px solid var(--line) }
+.sideTitle { padding:20px 16px 14px; display:flex; justify-content:space-between; font:12px var(--mono); color:var(--muted); letter-spacing:.08em }
+#gallery { padding:4px 12px 15px; overflow:auto; scrollbar-width:thin }
+.thumbnail { position:relative; margin-bottom:12px }
+.thumbnail button { display:grid; gap:0; text-align:left; justify-content:stretch; padding:4px; width:100%; border-radius:7px }
+.thumbnail [aria-current=true] { background:#192536; border-color:var(--lime) }
+.thumbnail img { width:100%; height:108px; object-fit:contain; background:#050711; border-radius:4px }
+.thumbnail span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; padding:7px 3px 3px; font:12px var(--mono) }
+.thumbnail input { position:absolute; top:8px; right:8px; width:18px; height:18px; accent-color:var(--lime); cursor:pointer }
+.workspace { display:grid; grid-template-rows:auto minmax(0,1fr) auto auto; min-height:0 }
+nav { padding:10px 14px; gap:12px; justify-content:space-between; background:#0d1223; border-bottom:1px solid var(--line) }
+.pair, .tools { gap:3px }
+.pair { padding:2px; border:1px solid var(--line); border-radius:8px }
+.pair button { min-height:30px }
+.tools button { padding:6px 8px }
+#zoom { min-width:70px; font:13px var(--mono); color:var(--teal) }
+#annotate[aria-pressed=true] { background:#49341a; color:var(--gold) }
+#panes { min-height:0; display:flex; gap:1px; background:var(--line) }
+article { flex:1; display:grid; grid-template-rows:auto minmax(0,1fr); min-height:0; background:var(--night) }
+.caption { padding:10px 16px; gap:10px; border-radius:0; text-align:left; justify-content:flex-start; background:var(--panel); border-bottom:2px solid transparent }
+.caption b { font:bold 12px var(--mono); background:#283451; padding:4px 7px; border-radius:3px; color:#ced8ef }
+.caption[aria-pressed=true] { background:#151e33; border-bottom-color:var(--lime); color:var(--ink) }
+.caption[aria-pressed=true] b { background:var(--lime); color:#0d1020 }
+.caption span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.caption small { font:11px var(--mono); color:var(--muted); margin-left:auto; flex:none }
+.stage {
+  position:relative; overflow:hidden; touch-action:none; user-select:none; cursor:grab;
+  background:radial-gradient(#252e46 .8px, transparent .9px) center / 19px 19px, var(--night);
+}
+.stage:active { cursor:grabbing }
+.marking .stage, .marking .stage:active { cursor:crosshair }
+.scene { position:absolute; pointer-events:none; box-shadow:0 4px 36px #0006 }
+.scene img { display:block; width:100%; height:100%; background:repeating-conic-gradient(#171c2c 0 25%,#202639 0 50%) 0 / 16px 16px }
+.marks { position:absolute; inset:0 }
+.box { position:absolute; border:2px solid var(--gold); box-shadow:0 0 0 1px #0009; background:#ffcf6210 }
+.box button, .badge { min-height:22px; min-width:22px; border:none; padding:2px; font:bold 12px var(--mono); border-radius:3px; background:var(--gold); color:#101320; text-align:center }
+.box button { pointer-events:auto; position:absolute; left:-2px; top:-2px; }
+.box button:enabled:hover { background:var(--ink) }
+.box.edit { border-style:dashed }
+#notes { gap:10px; padding:10px 18px; background:var(--panel); border-top:1px solid var(--line) }
+#note { width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:5px; background:#090e1e }
+#remove { color:var(--gold) }
+footer { background:#11172b; border-top:1px solid var(--line); gap:14px; padding:8px 16px; justify-content:space-between; color:var(--muted); font:12px/1.5 var(--mono) }
+#message { overflow-wrap:anywhere }
+#message.alert { color:var(--gold) }
+footer .row { white-space:nowrap; flex:none }
+footer button { min-height:30px; padding:3px 7px }
+@media(max-width:980px){
+  main { grid-template-columns:165px minmax(0,1fr) }
+  .thumbnail img { height:82px }
+  .iconLabel { display:none }
+  nav { gap:5px; padding:9px }
+}
+@media(max-width:760px){
+  main { grid-template-columns:100%; grid-template-rows:minmax(0,1fr) auto }
+  aside { order:2; display:block; border-top:1px solid var(--line); border-right:0 }
+  #gallery { display:flex; gap:8px; padding:7px 10px }
+  .thumbnail { width:104px; flex:none; margin:0 }
+  .thumbnail span,.sideTitle,.identity span { display:none }
+  .thumbnail img { height:58px }
+  header { padding:9px 12px; gap:5px }
+  #attach { padding:6px 10px; margin-left:2px }
+  .caption { padding:8px; gap:7px }
+  .caption small { display:none }
+  footer { padding:5px 10px }
+  #notes { padding:8px }
+  #note { font-size:16px }
+}
+@media(max-width:520px){
+  .identity b { font-size:0; gap:0 }
+  nav { padding:6px; gap:2px }
+  .pair, .tools { gap:0 }
+  .pair button, .tools button { padding:6px }
+  #zoom { min-width:48px; font-size:12px }
+  #panes { flex-direction:column }
+  footer { font-size:11px; gap:6px }
+  .thumbnail { width:88px }
+  .thumbnail img { height:48px }
+}
+@media(pointer:coarse) and (min-width:380px){
+  button, .pair button, footer button { min-width:38px; min-height:40px }
+  .thumbnail input { width:24px; height:24px }
+}
+</style>
+<body>
+<header>
+  <div class="identity">
+    <b><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 8 4 4-4 4m7 0h5"/></svg>Codex Deck</b>
+    <span>Image review</span>
+  </div>
+  <div class="row">
+    <button id="copy" aria-label="Copy active image as PNG" title="Copy active image as PNG"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v12h1"/></svg><span class="iconLabel">Copy</span></button>
+    <button id="save" aria-label="Save active image as PNG" title="Save active image as PNG"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span class="iconLabel">Save PNG</span></button>
+    <button id="attach" hidden>Attach to draft</button>
+  </div>
+</header>
+<main>
+  <aside aria-label="Image gallery">
+    <div class="sideTitle">IMAGES <span id="count"></span></div>
+    <div id="gallery"></div>
+  </aside>
+  <div class="workspace">
+    <nav aria-label="Image controls">
+      <div class="pair">
+        <button id="single" aria-pressed="true" aria-label="Single image" title="Single image"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/></svg><span class="iconLabel">Single</span></button>
+        <button id="compare" aria-pressed="false" aria-label="Compare images" title="Compare images (C)"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="8" height="16" rx="1"/><rect x="14" y="4" width="8" height="16" rx="1"/></svg><span class="iconLabel">Compare</span></button>
+      </div>
+      <div class="tools">
+        <button id="out" aria-label="Zoom out" title="Zoom out (−)"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+        <button id="zoom" aria-label="Fit to pane" title="Fit to pane (0)">Fit</button>
+        <button id="in" aria-label="Zoom in" title="Zoom in (+)"><svg viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg></button>
+      </div>
+      <div class="pair">
+        <button id="pan" aria-label="Pan" aria-pressed="true" title="Pan (P)"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/></svg><span class="iconLabel">Pan</span></button>
+        <button id="annotate" aria-label="Mark an area" aria-pressed="false" title="Mark an area (M)"><svg viewBox="0 0 24 24"><path d="M4 7V4h3m3 0h3m4 0h3v3M4 10v3m0 4v3h3m3 0h2m8-10v2M14 20l1-4 5-5 3 3-5 5Z"/></svg><span class="iconLabel">Mark</span></button>
+      </div>
+      <button id="undo" disabled aria-label="Undo last mark" title="Undo last mark (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M8 4 3 9l5 5M4 9h10a6 6 0 0 1 0 12"/></svg></button>
+    </nav>
+    <div id="panes"></div>
+    <div id="notes" hidden>
+      <span class="badge" id="number"></span>
+      <input id="note" aria-label="Note for marked area" maxlength="180" placeholder="Add a note about this area">
+      <button id="remove">Remove</button>
+      <button id="done">Done</button>
+    </div>
+    <footer>
+      <div id="message" role="status">Loading images…</div>
+      <div class="row">
+        <button id="prev" aria-label="Previous image" title="Previous image (←)">←</button>
+        <span id="index"></span>
+        <button id="next" aria-label="Next image" title="Next image (→)">→</button>
+      </div>
+    </footer>
+  </div>
+</main>
+<template id="pane">
+  <article>
+    <button class="caption"><b></b><span></span><small></small></button>
+    <div class="stage">
+      <div class="scene"><img draggable="false" alt=""><div class="marks"></div></div>
+    </div>
+  </article>
+</template>
+<script nonce="__DECK_NONCE__">
+"use strict";
+const byId = id => document.getElementById(id);
+const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+const two = n => String(n).padStart(2, "0");
+const selected = new Set();
+const panes = [];
+let config, images, active, marking = false, editing = null;
+
+function status(text, warn = false) {
+  byId("message").textContent = text;
+  byId("message").classList.toggle("alert", warn);
+}
+function hint() {
+  if (marking) status("Drag a box on the image. Press Esc to return to pan.");
+  else if (selected.size) status(selected.size + " checked for the draft");
+  else status("Drag to pan · Scroll to zoom · M to mark");
+}
+function setMode(mark) {
+  marking = mark;
+  byId("panes").classList.toggle("marking", mark);
+  byId("annotate").setAttribute("aria-pressed", mark);
+  byId("pan").setAttribute("aria-pressed", !mark);
+  hint();
+}
+function refresh() {
+  for (const pane of panes) pane.caption.setAttribute("aria-pressed", pane === active);
+  images.forEach((entry, i) => entry.button.setAttribute("aria-current", i === active.index));
+  byId("index").textContent = two(active.index + 1) + " / " + two(images.length);
+  byId("undo").disabled = !images[active.index].notes.length;
+  byId("attach").textContent = selected.size ? "Attach " + selected.size + " to draft" : "Attach to draft";
+  byId("attach").title = selected.size ? "Attach checked images" : "Attach the active image";
+  byId("zoom").textContent = active.zoom === 1 ? "Fit" : Math.round(active.zoom * 100) + "%";
+}
+function endNote() {
+  editing = null;
+  byId("notes").hidden = true;
+}
+function focus(pane) {
+  if (active !== pane) endNote();
+  active = pane;
+  refresh();
+  hint();
+}
+function show(pane, index) {
+  const entry = images[index];
+  endNote();
+  pane.index = index;
+  pane.image.alt = entry.title;
+  pane.caption.querySelector("span").textContent = entry.title;
+  pane.caption.title = entry.title + " · " + entry.source;
+  pane.caption.querySelector("small").textContent = "";
+  pane.scene.hidden = true;
+  pane.image.src = entry.url;
+  reset(pane);
+  drawMarks(pane);
+}
+function select(index) {
+  const other = panes.find(p => !p.el.hidden && p.index === index);
+  if (other) focus(other);
+  else {
+    show(active, index);
+    focus(active);
+  }
+  images[index].button.scrollIntoView({block:"nearest", inline:"nearest"});
+}
+function step(delta) {
+  select((active.index + images.length + delta) % images.length);
+}
+function compare(enabled) {
+  enabled = enabled && images.length > 1;
+  const current = active.index;
+  panes[1].el.hidden = !enabled;
+  if (enabled) {
+    const [first, second] = selected.size === 2 ? [...selected] : [current, (current + 1) % images.length];
+    show(panes[0], first);
+    show(panes[1], second);
+  } else show(panes[0], current);
+  byId("single").setAttribute("aria-pressed", !enabled);
+  byId("compare").setAttribute("aria-pressed", enabled);
+  focus(panes[0]);
+}
+
+// Keep view transforms separate from annotations, which always use image fractions.
+function layout(pane) {
+  const w = pane.stage.clientWidth, h = pane.stage.clientHeight;
+  if (!w || !h || !pane.image.naturalWidth || !pane.image.complete) return;
+  const sw = pane.image.naturalWidth, sh = pane.image.naturalHeight;
+  const scale = Math.min((w - 24) / sw, (h - 24) / sh, 1) * pane.zoom;
+  const width = sw * scale, height = sh * scale;
+  const dx = Math.max(0, (width - w) / 2 + 12), dy = Math.max(0, (height - h) / 2 + 12);
+  pane.x = clamp(pane.x, -dx, dx);
+  pane.y = clamp(pane.y, -dy, dy);
+  pane.scene.style.width = width + "px";
+  pane.scene.style.height = height + "px";
+  pane.scene.style.left = ((w - width) / 2 + pane.x) + "px";
+  pane.scene.style.top = ((h - height) / 2 + pane.y) + "px";
+  pane.scene.hidden = false;
+  pane.caption.querySelector("small").textContent = sw + " × " + sh;
+}
+function reset(pane) {
+  Object.assign(pane, {zoom:1, x:0, y:0});
+  layout(pane);
+  refresh();
+}
+function magnify(factor, e) {
+  const next = clamp(active.zoom * factor, 1, 24);
+  const r = active.stage.getBoundingClientRect();
+  const x = e ? e.clientX - r.left - r.width / 2 : 0;
+  const y = e ? e.clientY - r.top - r.height / 2 : 0;
+  active.x = x + (active.x - x) * next / active.zoom;
+  active.y = y + (active.y - y) * next / active.zoom;
+  active.zoom = next;
+  layout(active);
+  refresh();
+}
+function point(pane, e) {
+  const r = pane.scene.getBoundingClientRect();
+  return {x:clamp((e.clientX-r.left)/r.width, 0, 1), y:clamp((e.clientY-r.top)/r.height, 0, 1)};
+}
+function rect(start, end) {
+  return {
+    x:Math.min(start.x, end.x), y:Math.min(start.y, end.y),
+    w:Math.abs(end.x - start.x), h:Math.abs(end.y - start.y), note:""
+  };
+}
+function drawMarks(pane, draft) {
+  const notes = images[pane.index].notes;
+  pane.marks.replaceChildren();
+  for (const [i, item] of (draft ? [...notes, draft] : notes).entries()) {
+    const box = document.createElement("div");
+    box.className = item === draft ? "box edit" : "box";
+    box.style.left = item.x * 100 + "%";
+    box.style.top = item.y * 100 + "%";
+    box.style.width = item.w * 100 + "%";
+    box.style.height = item.h * 100 + "%";
+    if (item !== draft) {
+      const button = document.createElement("button");
+      button.textContent = i + 1;
+      button.title = item.note || "Edit note";
+      button.setAttribute("aria-label", "Edit note " + (i + 1) + " " + item.note);
+      button.onclick = () => edit(pane, item);
+      box.append(button);
+    }
+    pane.marks.append(box);
+  }
+}
+function edit(pane, item) {
+  focus(pane);
+  editing = item;
+  byId("notes").hidden = false;
+  byId("number").textContent = images[pane.index].notes.indexOf(item) + 1;
+  byId("note").value = item.note;
+  byId("note").focus();
+}
+function removeNote(item) {
+  const notes = images[active.index].notes;
+  if (!notes.includes(item)) return;
+  notes.splice(notes.indexOf(item), 1);
+  endNote();
+  drawMarks(active);
+  refresh();
+}
+function createPane(label) {
+  const el = byId("pane").content.firstElementChild.cloneNode(true);
+  const stage = el.querySelector(".stage");
+  const pane = {
+    el, stage, image:el.querySelector("img"), caption:el.querySelector(".caption"),
+    scene:el.querySelector(".scene"), marks:el.querySelector(".marks"), index:0
+  };
+  panes.push(pane);
+  pane.caption.querySelector("b").textContent = label;
+  pane.caption.onclick = () => focus(pane);
+  pane.image.onload = () => layout(pane);
+  pane.image.onerror = () => status("Image unavailable. Reopen the review in Deck.", true);
+  new ResizeObserver(() => layout(pane)).observe(stage);
+  stage.onwheel = e => {
+    if (e.ctrlKey) return;
+    e.preventDefault();
+    focus(pane);
+    magnify(e.deltaY < 0 ? 1.2 : 1 / 1.2, e);
+  };
+  stage.ondblclick = () => { if (!marking) reset(pane); };
+  let drag;
+  stage.onpointerdown = e => {
+    if (e.button || drag || pane.scene.hidden || e.target.closest("button")) return;
+    focus(pane);
+    endNote();
+    drag = {id:e.pointerId, x:e.clientX, y:e.clientY, baseX:pane.x, baseY:pane.y};
+    if (marking) drag.start = point(pane, e);
+    stage.setPointerCapture(e.pointerId);
+  };
+  stage.onpointermove = e => {
+    if (e.pointerId !== drag?.id) return;
+    if (drag.start) drawMarks(pane, rect(drag.start, point(pane,e)));
+    else {
+      pane.x = drag.baseX + e.clientX - drag.x;
+      pane.y = drag.baseY + e.clientY - drag.y;
+      layout(pane);
+    }
+  };
+  stage.onpointerup = e => {
+    if (e.pointerId !== drag?.id) return;
+    if (drag.start) {
+      const area = rect(drag.start, point(pane,e));
+      const notes = images[pane.index].notes;
+      if (notes.length >= 32) status("This image already has 32 marks.", true);
+      else if (area.w * pane.scene.clientWidth >= 3 && area.h * pane.scene.clientHeight >= 3) {
+        notes.push(area);
+        edit(pane, area);
+      }
+      drawMarks(pane);
+    }
+    drag = null;
+  };
+  stage.onlostpointercapture = e => {
+    if (drag?.id === e.pointerId) { drag = null; drawMarks(pane); }
+  };
+  byId("panes").append(el);
+  return pane;
+}
+
+// Export from the source pixels, independent of the current viewport and zoom.
+async function png(index) {
+  const entry = images[index];
+  const image = new Image();
+  image.src = entry.url;
+  await image.decode();
+  const w = image.naturalWidth, h = image.naturalHeight;
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  const size = clamp(Math.round(Math.min(w,h) / 28), 14, 42);
+  const gap = Math.round(size * 1.55);
+  const width = entry.notes.length ? Math.max(420, w) : w;
+  const font = "600 " + size + "px sans-serif";
+  ctx.font = font;
+  const lines = [];
+  entry.notes.forEach((box, i) => {
+    if (!box.note.trim()) return;
+    let line = (i + 1) + ". ";
+    for (const char of box.note) {
+      if (ctx.measureText(line + char).width > width - size * 2) {
+        lines.push(line);
+        line = "   ";
+      }
+      line += char;
+    }
+    lines.push(line);
+  });
+  const height = h + (lines.length ? lines.length * gap + size : 0);
+  if (width * height > config.maxPixels) throw new Error("The annotated image exceeds the pixel limit. Remove a few notes.");
+  canvas.width = width;
+  canvas.height = height;
+  ctx.drawImage(image, 0, 0);
+  ctx.font = font;
+  ctx.textBaseline = "middle";
+  entry.notes.forEach((box, i) => {
+    const x = box.x * w, y = box.y * h;
+    ctx.strokeStyle = "#101320";
+    ctx.lineWidth = Math.max(4, size / 4);
+    ctx.strokeRect(x, y, box.w * w, box.h * h);
+    ctx.strokeStyle = "#ffcf62";
+    ctx.lineWidth = Math.max(2, size / 7);
+    ctx.strokeRect(x, y, box.w * w, box.h * h);
+    const markerW = Math.max(gap, ctx.measureText(i + 1).width + size / 2);
+    const left = clamp(x, 0, width - markerW), top = clamp(y, 0, Math.max(0, h - gap));
+    ctx.fillStyle = "#ffcf62";
+    ctx.fillRect(left, top, markerW, gap);
+    ctx.fillStyle = "#101320";
+    ctx.textAlign = "center";
+    ctx.fillText(i + 1, left + markerW / 2, top + gap / 2);
+  });
+  if (lines.length) {
+    ctx.fillStyle = "#101320";
+    ctx.fillRect(0, h, width, height - h);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#edf1ff";
+    lines.forEach((line, i) => ctx.fillText(line, size, h + size / 2 + (i + 0.5) * gap));
+  }
+  return new Promise((resolve, reject) => canvas.toBlob(blob => {
+    if (blob) resolve(blob);
+    else reject(new Error("Could not create this PNG."));
+  }, "image/png"));
+}
+function asURL(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+async function attach() {
+  const button = byId("attach");
+  button.disabled = true;
+  try {
+    const indexes = selected.size ? [...selected] : [active.index];
+    const items = [];
+    let size = 0;
+    for (const index of indexes) {
+      const data = {index};
+      if (images[index].notes.length) {
+        const blob = await png(index);
+        size += blob.size;
+        if (size * 4 / 3 + 4096 > config.maxBody) throw new Error("Select fewer annotated images at once.");
+        data.png = await asURL(blob);
+      }
+      items.push(data);
+    }
+    const reply = await fetch("attach", {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(items)
+    });
+    if (!reply.ok) throw new Error("Could not attach. Check the draft and reopen the images in Deck.");
+    status("Added to your Deck draft · Nothing sent");
+    selected.clear();
+    for (const entry of images) entry.check.checked = false;
+    refresh();
+  } catch (error) {
+    status(error instanceof TypeError ? "Review disconnected. Reopen it in Deck." : error.message, true);
+  } finally { button.disabled = false; }
+}
+function wireActions() {
+  byId("save").onclick = async () => {
+    const index = active.index;
+    try {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await png(index));
+      link.download = "deck-image-" + two(index + 1) + ".png";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      status("PNG download requested");
+    } catch (error) { status(error.message, true); }
+  };
+  byId("copy").onclick = async () => {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({"image/png":png(active.index)})]);
+      status("PNG copied to clipboard");
+    } catch { status("Clipboard unavailable. Choose Save PNG instead.", true); }
+  };
+  byId("attach").onclick = attach;
+  byId("single").onclick = () => compare(false);
+  byId("compare").onclick = () => compare(true);
+  byId("prev").onclick = () => step(-1);
+  byId("next").onclick = () => step(1);
+  byId("zoom").onclick = () => reset(active);
+  byId("in").onclick = () => magnify(1.35);
+  byId("out").onclick = () => magnify(1 / 1.35);
+  byId("annotate").onclick = () => setMode(true);
+  byId("pan").onclick = () => setMode(false);
+  byId("note").oninput = e => {
+    if (editing) {
+      editing.note = e.target.value;
+      drawMarks(active);
+    }
+  };
+  byId("note").onkeydown = e => {
+    if (e.key === "Enter" || e.key === "Escape") { endNote(); active.caption.focus(); }
+  };
+  byId("done").onclick = endNote;
+  byId("remove").onclick = () => removeNote(editing);
+  byId("undo").onclick = () => removeNote(images[active.index].notes.at(-1));
+  document.addEventListener("keydown", e => {
+    if (e.target === byId("note") || e.altKey) return;
+    if (e.ctrlKey || e.metaKey) {
+      if (e.key === "z") { e.preventDefault(); byId("undo").click(); }
+      return;
+    }
+    const key = e.key.toLowerCase();
+    if (e.shiftKey && key.startsWith("arrow")) {
+      active.x += key === "arrowleft" ? 40 : key === "arrowright" ? -40 : 0;
+      active.y += key === "arrowup" ? 40 : key === "arrowdown" ? -40 : 0;
+      layout(active);
+    } else if (key === "arrowleft") step(-1);
+    else if (key === "arrowright") step(1);
+    else if (key === "c") compare(panes[1].el.hidden);
+    else if (key === "0") reset(active);
+    else if (key === "+" || key === "=") magnify(1.35);
+    else if (key === "-") magnify(1 / 1.35);
+    else if (key === "m") setMode(true);
+    else if (key === "p" || key === "escape") { setMode(false); endNote(); }
+    else return;
+    e.preventDefault();
+  });
+}
+function thumbnail(entry, i) {
+  const item = document.createElement("div");
+  item.className = "thumbnail";
+  const button = document.createElement("button");
+  const img = document.createElement("img");
+  img.alt = "";
+  img.loading = "lazy";
+  img.src = entry.url;
+  const text = document.createElement("span");
+  text.textContent = two(i + 1) + "  " + entry.title;
+  button.title = entry.title + " · " + entry.source;
+  button.setAttribute("aria-label", "View image " + (i + 1) + " " + entry.title);
+  button.append(img, text);
+  button.onclick = () => select(i);
+  const check = document.createElement("input");
+  check.type = "checkbox";
+  check.title = "Select image " + (i + 1) + " to compare or attach";
+  check.setAttribute("aria-label", check.title);
+  check.onchange = () => {
+    if (check.checked && selected.size >= config.limit) {
+      check.checked = false;
+      status("Select up to " + config.limit + " images at once.", true);
+      return;
+    }
+    if (check.checked) selected.add(i);
+    else selected.delete(i);
+    refresh();
+    hint();
+  };
+  item.append(button, check);
+  byId("gallery").append(item);
+  return {...entry, notes:[], button, check};
+}
+async function start() {
+  const response = await fetch("catalog");
+  if (!response.ok) throw new Error();
+  config = await response.json();
+  images = config.pictures.map(thumbnail);
+  byId("count").textContent = two(images.length);
+  byId("attach").hidden = !config.attach;
+  for (const id of ["compare","prev","next"]) byId(id).disabled = images.length < 2;
+  active = createPane("A");
+  createPane("B");
+  compare(images.length === 2);
+  wireActions();
+}
+start().catch(() => status("Review unavailable. Reopen the images in Deck.", true));
+</script>
+</body>
+</html>

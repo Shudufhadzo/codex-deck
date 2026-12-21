@@ -24,11 +24,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - name: Install pinned Codex and image dependencies for tests
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Check terminal and launcher
         run: python -B -X utf8 -m unittest discover -s tests -v
       - name: Check optional browser reader
         run: node verification/browser.js
-      - name: Install and remove in an isolated npm prefix
-        run: npm run verify:install
-      - name: Verify Python bootstrap and offline reuse
+      - name: Install and remove with lifecycle scripts disabled
+        run: npm run verify:install -- --skip-hooks
+      - name: Verify automatic npm setup and offline reuse in an empty profile
         run: npm run verify:install -- --managed

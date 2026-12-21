@@ -4,23 +4,23 @@ Use [Node.js](https://nodejs.org/en/download) 22 or newer with npm. The package 
 
 ## Install from npm
 
-If you already use Codex on this computer, keep your current sign-in. Otherwise install the [Codex CLI](https://github.com/openai/codex) and sign in with your own account.
-
-```sh
-npm i -g @openai/codex
-codex login
-```
-
-Install the [codex-deck-cli package](https://www.npmjs.com/package/codex-deck-cli) and start it in your project folder.
+One command installs [Codex Deck](https://www.npmjs.com/package/codex-deck-cli). Version 2.0 includes Codex, image decoders and automatic Python setup. Keep npm's default optional dependencies enabled. Installation requires internet access to npm and, when Python is missing, GitHub release downloads.
 
 ```sh
 npm i -g codex-deck-cli
-codex-deck
 ```
 
-For a one-off run, use `npx codex-deck-cli@latest`. If you want the current GitHub source instead, install Git and run `npm i -g Shudufhadzo/codex-deck`.
+Run `codex-deck` in your project folder. Existing Codex users keep their sign-in. New users can choose **Open browser** on first launch. Complete sign-in in the browser, then return to the terminal. Use `/login` to reopen the prompt. For a terminal-based sign-in, run `codex-deck login` or `codex-deck login --device-auth`. Use `codex-deck login status` to check it. All model requests use your account.
 
-If you received the packaged ZIP, extract it once and keep the `.tgz` compressed. In the extracted folder, run `npm i -g ./codex-deck-cli-1.7.0.tgz`.
+For a one-off run, use `npx codex-deck-cli@latest`. The registry serves the most recent published version. If you received the packaged ZIP, extract it once and keep the `.tgz` compressed. In the extracted folder, install the supplied build directly with `npm i -g ./codex-deck-cli-2.0.0.tgz`.
+
+## First five shortcuts
+
+- **Ctrl+K** searches commands. Try `/workflow review` to prepare a team review, then edit the instructions before you send.
+- **Ctrl+B** collects questions, approvals and supported tool forms across all conversations.
+- **Ctrl+O** accepts an image, audio, or local reference path. **Ctrl+Y** reads an image from the clipboard. Enter sends the message with your selected attachments.
+- **Ctrl+G** opens the live image gallery. Select pictures with **Space**, compare with **C**, attach with **A** or annotate in the local viewer with **V**.
+- **F1** lists more controls. Use `/workspace save work` to remember a layout and `/workspace load work` to restore it. Finish outstanding work first. Drafts and queued messages stay in memory only.
 
 ## Choose a project
 
@@ -34,7 +34,7 @@ From version 1.7.0, Deck checks npm on startup and every six hours while open. O
 
 Run `codex-deck --check-update` to check without opening the interface. If Deck cannot verify a global npm installation, it shows the command for you to run manually. Set `CODEX_DECK_NO_UPDATE_CHECK=1` to disable automatic checks.
 
-Older versions need a one-time manual upgrade after 1.7.0 reaches npm. To install the latest published version, run
+Versions before 1.7.0 need a one-time manual upgrade. To install the latest published version, run
 
 ```sh
 npm i -g codex-deck-cli@latest
@@ -58,12 +58,15 @@ Open the terminal in your project folder or supply its path in quotes, for examp
 
 ## Python runtime
 
-The interface libraries ship with Deck. Deck looks for a compatible local CPython 3.11+ installation. If it cannot find one, the first setup or launch downloads about 25 MiB from [Astral’s standalone CPython release](https://github.com/astral-sh/python-build-standalone/releases/tag/20261211). Deck checks the size and SHA-256 before extracting with the system tar utility. The downloaded runtime is local to your user account.
+The interface libraries ship with Deck. npm runs a setup hook that looks for local CPython 3.11+. If needed, Deck downloads about 25 MiB from [Astral’s standalone CPython release](https://github.com/astral-sh/python-build-standalone/releases/tag/20261211). Deck checks the size and SHA-256 before extracting with the system tar utility. The runtime is private to your user account. If npm skips scripts, the launcher performs this step on first use.
 
 - Set `CODEX_DECK_PYTHON` to the absolute path of an existing Python executable to choose it explicitly.
 - Set `CODEX_DECK_NO_DOWNLOAD=1` to prevent the runtime download. Model requests still require your own Codex account and network access.
 
 ## Common setup issues
+
+- **Missing native Codex package.** If npm omits optional dependencies, use `npm i -g --include=optional codex-deck-cli`. Check the included version with `codex-deck --codex-version`.
+- **Restricted downloads.** Allow the npm registry and GitHub release assets during setup. An existing compatible Python avoids the GitHub download.
 
 - **PowerShell blocks a script.** Use `npm.cmd` and `codex-deck.cmd` for the commands above.
 - **Command missing.** Reopen the terminal. Check `npm prefix --global` and make sure the prefix on Windows, or its `bin` directory on macOS, is on your PATH.

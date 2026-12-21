@@ -14,6 +14,8 @@ Codex Deck is an independent terminal interface. The following Python libraries 
 | Textual | 8.2.8 | textual-8.2.8.dist-info/licenses/LICENSE |
 | typing_extensions | 4.16.0 | typing_extensions-4.16.0.dist-info/licenses/LICENSE |
 
-The npm archive contains no Python executable or OpenAI Codex binary. When no compatible Python is installed, Deck can retrieve [Astral’s standalone Python build](https://github.com/astral-sh/python-build-standalone/releases/tag/20261211). The runtime’s own licences remain in its distribution. The [OpenAI Codex CLI](https://github.com/openai/codex) is installed separately and uses the individual user’s credentials.
+The npm installer resolves the [OpenAI Codex CLI](https://github.com/openai/codex) 0.179.0 (Apache-2.0), [pngjs](https://www.npmjs.com/package/pngjs) 7.0.0 (MIT) and [jpeg-js](https://www.npmjs.com/package/jpeg-js) 0.4.4 (BSD-3-Clause). Their original licence files accompany their respective npm packages. Codex uses the individual user's credentials.
+
+When no compatible Python is available, Deck retrieves [Astral’s standalone Python build](https://github.com/astral-sh/python-build-standalone/releases/tag/20261211) during setup. The runtime’s own licences remain in its distribution.
 
 The [MIT licence](LICENSE) covers Codex Deck. Third-party components retain their respective licences.
