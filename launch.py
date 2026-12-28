@@ -20,10 +20,9 @@ async def check(models_only=False):
     server = Server(lambda _: None)
     try:
         await server.connect()
-        version = ".".join(map(str, await asyncio.to_thread(cli_version, server.binary)))
-        print("Codex", version, server.binary, flush=True)
+        print("DeepSeek", server.binary, flush=True)
         if await sign_in_required(server):
-            raise CodexError("Sign in with codex-deck login, then retry.")
+            raise CodexError("Set DEEPSEEK_API_KEY, then retry.")
         listing = await visible_models(server)
         print("Connected. Available models", len(listing))
         if models_only:
@@ -41,9 +40,9 @@ async def check(models_only=False):
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="codex-deck",
-        description="Parallel Codex sessions in an adaptive terminal grid on Windows and macOS. Press F1 in the app for controls.",
-        epilog="Account: codex-deck login [status | --device-auth]. Bundled version: codex-deck --codex-version.",
+        prog="deepseek-deck",
+        description="Parallel DeepSeek agent sessions in an adaptive terminal grid. Press F1 in the app for controls.",
+        epilog="Account: export DEEPSEEK_API_KEY (or write ~/.deepseek-deck/config.json with {\"api_key\": ...}).",
     )
     parser.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     parser.add_argument("--mode", choices=MODES, default="auto")

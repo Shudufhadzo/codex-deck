@@ -205,6 +205,14 @@ async def visible_models(server):
         params["cursor"] = cursor
 
 
+def deepseek_command():
+    """DeepSeek Deck: run the bundled DeepSeek app-server shim instead of Codex CLI."""
+    shim = Path(__file__).resolve().parent.parent / "deepseek_app_server.py"
+    if not shim.is_file():
+        raise CodexError("Missing deepseek_app_server.py next to the deck package.")
+    return [sys.executable, str(shim)]
+
+
 class Server:
     def __init__(self, on_event):
         self.event = on_event
@@ -217,14 +225,12 @@ class Server:
 
     async def connect(self):
         self.closing = False
-        self.binary = await asyncio.to_thread(executable)
-        # Prefer Windows native isolation, scoped to Deck's private server.
-        windows = ["-c", "features.prefer_mxc=true"] if sys.platform == "win32" else []
+        command = deepseek_command()
+        self.binary = command[-1]
         self.process = await asyncio.create_subprocess_exec(
-            self.binary,
+            *command,
             "app-server",
             "--stdio",
-            *windows,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -361,24 +367,5 @@ class Server:
 
 
 async def cloud_tasks():
-    binary = await asyncio.to_thread(executable)
-    proc = await asyncio.create_subprocess_exec(
-        binary,
-        "cloud",
-        "list",
-        "--json",
-        "--limit",
-        "20",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        **process_options(),
-    )
-    try:
-        output, _ = await asyncio.wait_for(proc.communicate(), 22)
-    finally:
-        if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
-    if proc.returncode:
-        raise CodexError("Codex Cloud is unavailable. Check codex-deck login status and your connection.")
-    return json.loads(output).get("tasks", [])
+    """DeepSeek Deck has no cloud tasks backend."""
+    return []

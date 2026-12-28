@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .usage import Usage
 
-DEFAULT_MODEL = "gpt-6.3-astra"
+DEFAULT_MODEL = "deepseek-chat"
 DEFAULT_EFFORT = "high"
 
 ACTIVE = {
@@ -262,7 +262,7 @@ def normalize_item(item, display):
         text = item.get("text") or ""
         if "data:image/" in text:
             text = re.sub(r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/=]+", "Ctrl+G gallery", text)
-        return "Codex", text
+        return "DeepSeek", text
     if kind == "reasoning":
         parts = public_item(item)["summary"]
         return "Summary", "\n".join(part.strip() for part in parts if part.strip())
